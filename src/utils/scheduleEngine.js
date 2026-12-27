@@ -2,8 +2,9 @@
  * Tournament Scheduling Engine
  * Multi-day scheduling, chronological slot calculation, and round progression ordering.
  */
-import { DEFAULT_COURTS } from '../types/tournament';
-import { getMatchSlotSourceLabel } from './doubleEliminationEngine';
+import { DEFAULT_COURTS } from '../types/tournament.js';
+import { groupAthletes } from './athletes.js';
+import { getMatchSlotSourceLabel } from './doubleEliminationEngine.js';
 
 export function timeToMinutes(t) {
   if (!t || typeof t !== 'string') return 480; // default 08:00
@@ -81,6 +82,7 @@ export function buildDaySchedule({
   // Track when each category round finishes, and when each team is free
   const categoryRoundEndTimes = {};
   const teamBusyUntil = {};
+  const matchEndTimes = {};
 
   sortedCategoryEntries.forEach(({ category: cat, matchesList }) => {
     const desiredCatStartTime = dayInfo.categoryStartTimes?.[cat.id] || dayInfo.startTime || startTime || '08:00';
@@ -111,7 +113,10 @@ export function buildDaySchedule({
       const t2Ready = t2Id && !String(t2Id).startsWith('BYE') ? (teamBusyUntil[t2Id] || 0) : 0;
       const teamsEarliestReady = Math.max(t1Ready, t2Ready);
 
-      const minEligibleStart = Math.max(desiredCatStartMins, prevRoundEnd, teamsEarliestReady);
+      // 3. Só começa depois dos jogos que definem as duas duplas (vencedor ou perdedor)
+      const sourcesEnd = Math.max(0, ...(item.dependsOn || []).map(id => matchEndTimes[`${cat.id}/${id}`] || 0));
+
+      const minEligibleStart = Math.max(desiredCatStartMins, prevRoundEnd, teamsEarliestReady, sourcesEnd);
 
       // Find the allowed court that is ready earliest
       let bestCourt = allowed[0];
@@ -151,6 +156,7 @@ export function buildDaySchedule({
       catMatches.push(matchObj);
       all.push(matchObj);
       free[bestCourt] = s + slot;
+      matchEndTimes[`${cat.id}/${item.id}`] = s + slot;
 
       // Registra término da rodada e bloqueio das duplas
       const currentRoundKey = `${item.bracket || 'W'}-R${roundNum}`;
@@ -273,6 +279,96 @@ export function buildMultiDaySchedule({
   };
 }
 
+// Jogo com folga de um dos lados não é disputado, mesmo antes de o outro lado estar definido
+const isWalkover = m => Boolean(m.isBye || m.team1?.isBye || m.team2?.isBye);
+
+// Jogos que precisam terminar antes deste. Folgas não são jogadas, então valem os jogos que vêm antes delas.
+function playedSources(match, matches) {
+  return Object.values(matches)
+    .filter(m => m.nextWinnerMatchId === match.id || m.nextLoserMatchId === match.id)
+    .flatMap(m => (isWalkover(m) ? playedSources(m, matches) : [m.id]));
+}
+
+export function getCategoryMatches(cat, day, brackets, teams) {
+  const bracket = brackets[cat.id];
+  const hasRealBracket = bracket && bracket.matches && Object.keys(bracket.matches).length > 0;
+  const matchesList = [];
+
+  if (hasRealBracket) {
+    Object.values(bracket.matches)
+      .filter(m => !isWalkover(m))
+      .sort((a, b) => {
+        const prioA = getRoundPriority(a.bracket || a.type, a.round);
+        const prioB = getRoundPriority(b.bracket || b.type, b.round);
+        if (prioA !== prioB) {
+          return prioA - prioB;
+        }
+        return (a.matchNumber || 0) - (b.matchNumber || 0);
+      })
+      .forEach(m => {
+        const t1 = m.team1?.displayName || (m.team1?.isBye ? 'Folga' : getMatchSlotSourceLabel(m, 'team1', bracket.matches));
+        const t2 = m.team2?.displayName || (m.team2?.isBye ? 'Folga' : getMatchSlotSourceLabel(m, 'team2', bracket.matches));
+        const bType = m.bracket || m.type;
+        const roundName = bType === 'GRAND_FINAL'
+          ? 'Grande Final'
+          : `${bType === 'WINNERS' ? 'Chave Principal' : 'Repescagem'} - Rodada ${m.round || 1}`;
+        const matchScore = (m.score1 !== null && m.score1 !== undefined && m.score2 !== null && m.score2 !== undefined)
+          ? `${m.score1} x ${m.score2}`
+          : (m.score ? `${m.score.team1 || 0} x ${m.score.team2 || 0}` : null);
+        matchesList.push({
+          id: m.id,
+          realMatchId: m.id,
+          category: cat,
+          categoryId: cat.id,
+          roundName: m.roundName || roundName,
+          team1Name: t1,
+          team2Name: t2,
+          status: m.status || 'PENDING',
+          score: matchScore,
+          bracket: bType,
+          round: m.round,
+          assignedCourt: m.court,
+          team1: m.team1,
+          team2: m.team2,
+          matchNumber: m.matchNumber,
+          dependsOn: playedSources(m, bracket.matches),
+        });
+      });
+  } else {
+    const catTeams = teams.filter(t => t.categoryId === cat.id);
+    const nTeams = catTeams.length;
+    if (nTeams >= 2) {
+      const total = Math.max(1, (2 * nTeams) - 2);
+      for (let i = 1; i <= total; i++) {
+        let phase = 'Fase Classificatória';
+        if (i === total) phase = 'Grande Final';
+        else if (i >= total - 2) phase = 'Semifinal / Repescagem';
+        else if (i <= Math.ceil(total / 2)) phase = 'Rodada Inicial';
+        matchesList.push({
+          id: `sim-${day.id}-${cat.id}-${i}`,
+          realMatchId: null,
+          category: cat,
+          categoryId: cat.id,
+          roundName: `${phase} (Jogo ${i})`,
+          team1Name: catTeams[(i * 2 - 2) % (catTeams.length || 1)]?.displayName || `Dupla ${i * 2 - 1}`,
+          team2Name: catTeams[(i * 2 - 1) % (catTeams.length || 1)]?.displayName || `Dupla ${i * 2}`,
+          status: 'ESTIMATED',
+          score: null,
+          matchNumber: i,
+        });
+      }
+    }
+  }
+  return matchesList;
+}
+
+// Categoria que não foi colocada em nenhum dia entra no Dia 1
+export function assignAllCategories(days, categories) {
+  const assigned = new Set(days.flatMap(d => d.categoryIds || []));
+  const missing = categories.filter(c => !assigned.has(c.id)).map(c => c.id);
+  return missing.length === 0 ? days : days.map((d, i) => (i === 0 ? { ...d, categoryIds: [...(d.categoryIds || []), ...missing] } : d));
+}
+
 /**
  * Computes full official schedule using tournament eventInfo, brackets and categories
  */
@@ -283,13 +379,15 @@ export function computeOfficialTournamentSchedule({
   teams = []
 }) {
   const savedConfig = eventInfo?.scheduleConfig || {};
-  const activeCourts = Array.isArray(eventInfo?.courts) && eventInfo.courts.length > 0
+  const allCourts = Array.isArray(eventInfo?.courts) && eventInfo.courts.length > 0
     ? eventInfo.courts
     : DEFAULT_COURTS;
+  const selectedCourts = allCourts.filter(c => savedConfig.selectedCourtIds?.includes(c.id));
+  const activeCourts = selectedCourts.length > 0 ? selectedCourts : allCourts;
 
-  const matchDuration = Number(savedConfig.matchDuration) || 30;
-  const warmupDuration = Number(savedConfig.warmupDuration) || 5;
-  const courtSwitchDuration = Number(savedConfig.courtSwitchDuration) || 5;
+  const matchDuration = Number(savedConfig.matchDuration) || 25;
+  const warmupDuration = Number(savedConfig.warmupDuration ?? 5);
+  const courtSwitchDuration = Number(savedConfig.courtSwitchDuration ?? 3);
   const categoryCourtsConfig = savedConfig.categoryCourtsConfig || {};
 
   // Build days
@@ -306,13 +404,7 @@ export function computeOfficialTournamentSchedule({
         }
       ];
 
-  // If a category is not assigned to any day, assign to Day 1
-  const assignedCatIds = new Set();
-  days.forEach(d => (d.categoryIds || []).forEach(id => assignedCatIds.add(id)));
-  const unassignedCats = categories.filter(c => !assignedCatIds.has(c.id)).map(c => c.id);
-  if (unassignedCats.length > 0 && days.length > 0) {
-    days = days.map((d, idx) => idx === 0 ? { ...d, categoryIds: [...(d.categoryIds || []), ...unassignedCats] } : d);
-  }
+  days = assignAllCategories(days, categories);
 
   const sharedParams = {
     startTime: savedConfig.startTime || '08:00',
@@ -327,85 +419,12 @@ export function computeOfficialTournamentSchedule({
     categories,
     categoryCourtsConfig,
     sharedParams,
-    getMatchesForCategory: (cat, day) => {
-      const bracket = brackets[cat.id];
-      const hasRealBracket = bracket && bracket.matches && Object.keys(bracket.matches).length > 0;
-      const matchesList = [];
-
-      if (hasRealBracket) {
-        Object.values(bracket.matches)
-          .filter(m => !m.isBye && !m.isByeMatch)
-          .sort((a, b) => {
-            const prioA = getRoundPriority(a.bracket || a.type, a.round);
-            const prioB = getRoundPriority(b.bracket || b.type, b.round);
-            if (prioA !== prioB) {
-              return prioA - prioB;
-            }
-            return (a.matchNumber || 0) - (b.matchNumber || 0);
-          })
-          .forEach(m => {
-            const t1 = m.team1?.displayName || (m.team1?.isBye ? 'Folga' : getMatchSlotSourceLabel(m, 'team1', bracket.matches));
-            const t2 = m.team2?.displayName || (m.team2?.isBye ? 'Folga' : getMatchSlotSourceLabel(m, 'team2', bracket.matches));
-            const bType = m.bracket || m.type;
-            const roundName = bType === 'GRAND_FINAL'
-              ? 'Grande Final'
-              : `${bType === 'WINNERS' ? 'Chave Principal' : 'Repescagem'} - Rodada ${m.round || 1}`;
-            const matchScore = (m.score1 !== null && m.score1 !== undefined && m.score2 !== null && m.score2 !== undefined)
-              ? `${m.score1} x ${m.score2}`
-              : (m.score ? `${m.score.team1 || 0} x ${m.score.team2 || 0}` : null);
-            matchesList.push({
-              id: m.id,
-              realMatchId: m.id,
-              category: cat,
-              categoryId: cat.id,
-              roundName: m.roundName || roundName,
-              team1Name: t1,
-              team2Name: t2,
-              status: m.status || 'PENDING',
-              score: matchScore,
-              bracket: bType,
-              round: m.round,
-              court: m.court,
-              team1: m.team1,
-              team2: m.team2,
-              matchNumber: m.matchNumber,
-            });
-          });
-      } else {
-        const catTeams = teams.filter(t => t.categoryId === cat.id);
-        const nTeams = catTeams.length;
-        if (nTeams >= 2) {
-          const total = Math.max(1, (2 * nTeams) - 2);
-          for (let i = 1; i <= total; i++) {
-            let phase = 'Fase Classificatória';
-            if (i === total) phase = 'Grande Final';
-            else if (i >= total - 2) phase = 'Semifinal / Repescagem';
-            else if (i <= Math.ceil(total / 2)) phase = 'Rodada Inicial';
-            matchesList.push({
-              id: `sim-${day.id}-${cat.id}-${i}`,
-              realMatchId: null,
-              category: cat,
-              categoryId: cat.id,
-              roundName: `${phase} (Jogo ${i})`,
-              team1Name: catTeams[(i * 2 - 2) % (catTeams.length || 1)]?.displayName || `Dupla ${i * 2 - 1}`,
-              team2Name: catTeams[(i * 2 - 1) % (catTeams.length || 1)]?.displayName || `Dupla ${i * 2}`,
-              status: 'ESTIMATED',
-              score: null,
-              matchNumber: i,
-            });
-          }
-        }
-      }
-      return matchesList;
-    },
+    getMatchesForCategory: (cat, day) => getCategoryMatches(cat, day, brackets, teams),
   });
 
   const matchesById = {};
   scheduleResult.scheduledMatches.forEach(m => {
-    if (m.realMatchId) {
-      matchesById[m.realMatchId] = m;
-    }
-    matchesById[m.id] = m;
+    matchesById[`${m.categoryId}/${m.id}`] = m;
   });
 
   return {
@@ -414,4 +433,55 @@ export function computeOfficialTournamentSchedule({
     scheduledMatches: scheduleResult.scheduledMatches,
     matchesById,
   };
+}
+
+/**
+ * Atletas inscritos em mais de uma categoria com jogos no mesmo horário.
+ * confirmed: as duas duplas já estão definidas nos dois jogos.
+ * possible: só acontece dependendo de quem vencer os próximos jogos.
+ */
+export function findAthleteConflicts(scheduledMatches, teams) {
+  const matches = scheduledMatches.filter(m => m.realMatchId);
+  const byId = new Map(matches.map(m => [`${m.categoryId}/${m.id}`, m]));
+  const reachable = new Map(); // jogo -> duplas que ainda podem chegar nele
+  const teamsOf = m => {
+    if (reachable.has(m)) return reachable.get(m);
+    const known = [m.team1, m.team2].filter(Boolean).map(t => t.id);
+    const ids = new Set(known);
+    if (known.length < 2) {
+      for (const dep of m.dependsOn) {
+        const source = byId.get(`${m.categoryId}/${dep}`);
+        if (source) teamsOf(source).forEach(id => ids.add(id));
+      }
+    }
+    reachable.set(m, ids);
+    return ids;
+  };
+  const isKnown = (m, teamId) => m.team1?.id === teamId || m.team2?.id === teamId;
+  const open = matches.filter(m => m.status !== 'COMPLETED');
+  const confirmed = [], possible = [];
+
+  for (const athlete of groupAthletes(teams)) {
+    const enrolled = athlete.entries.map(e => e.team);
+    if (new Set(enrolled.map(t => t.categoryId)).size < 2) continue;
+    const games = enrolled.flatMap(t => open
+      .filter(m => m.categoryId === t.categoryId && teamsOf(m).has(t.id))
+      .map(match => ({ match, known: isKnown(match, t.id) })));
+    const categoriesAtRisk = new Set();
+    let hasConfirmed = false;
+    games.forEach((a, i) => games.slice(i + 1).forEach(b => {
+      const [x, y] = [a.match, b.match];
+      if (x.categoryId === y.categoryId || x.dayId !== y.dayId) return;
+      if (x.slotStartMins >= y.slotEndMins || y.slotStartMins >= x.slotEndMins) return;
+      if (a.known && b.known) {
+        hasConfirmed = true;
+        confirmed.push({ athlete: athlete.name, matches: [x, y].sort((p, q) => p.slotStartMins - q.slotStartMins) });
+      } else {
+        categoriesAtRisk.add(x.category.name).add(y.category.name);
+      }
+    }));
+    if (categoriesAtRisk.size && !hasConfirmed) possible.push({ athlete: athlete.name, categories: [...categoriesAtRisk] });
+  }
+  confirmed.sort((a, b) => a.matches[0].matchOrder - b.matches[0].matchOrder);
+  return { confirmed, possible };
 }

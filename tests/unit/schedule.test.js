@@ -1,0 +1,56 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { generateDoubleEliminationBracket, updateMatchScore } from '../../src/utils/doubleEliminationEngine.js';
+import { computeOfficialTournamentSchedule, findAthleteConflicts } from '../../src/utils/scheduleEngine.js';
+
+const teams = (cat, n) => Array.from({ length: n }, (_, i) => ({ id: `${cat}-${i}`, categoryId: cat, displayName: `${cat} ${i}` }));
+
+test('nenhum jogo começa antes de terminarem os que definem suas duplas', () => {
+  for (const courts of [1, 2, 3, 5]) for (let n = 2; n <= 24; n++) {
+    const cats = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
+    const all = cats.flatMap(c => teams(c.id, n));
+    const brackets = Object.fromEntries(cats.map(c => [c.id, generateDoubleEliminationBracket(teams(c.id, n), c)]));
+    const eventInfo = { date: '2027-01-10', courts: Array.from({ length: courts }, (_, i) => ({ id: `q${i}`, name: `Q${i}` })) };
+    const { scheduledMatches, matchesById } = computeOfficialTournamentSchedule({ eventInfo, categories: cats, brackets, teams: all });
+    assert.equal(scheduledMatches.length, 2 * (2 * n - 2));
+    for (const m of scheduledMatches) {
+      for (const dep of m.dependsOn) assert.ok(matchesById[`${m.categoryId}/${dep}`].slotEndMins <= m.slotStartMins, `${n} duplas: ${m.id} antes de ${dep}`);
+      for (const o of scheduledMatches) assert.ok(o === m || o.courtIndex !== m.courtIndex || o.slotEndMins <= m.slotStartMins || o.slotStartMins >= m.slotEndMins, 'quadra ocupada');
+    }
+    for (const c of cats) assert.equal(scheduledMatches.filter(m => m.categoryId === c.id).at(-1).id, 'GF-M1');
+  }
+});
+
+const pair = (id, categoryId, a, b) => ({ id, categoryId, displayName: id, player1: a, player2: b });
+const p = (name, phone = '') => ({ name, phone });
+function conflicts(all, days, score = b => b) {
+  const cats = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
+  const brackets = Object.fromEntries(cats.map(c => [c.id, score(generateDoubleEliminationBracket(all.filter(t => t.categoryId === c.id), c), c)]));
+  const eventInfo = {
+    date: '2027-01-10', courts: [1, 2, 3, 4].map(i => ({ id: `q${i}`, name: `Q${i}` })),
+    scheduleConfig: { days, categoryCourtsConfig: { a: ['q1', 'q2'], b: ['q3', 'q4'] } },
+  };
+  return findAthleteConflicts(computeOfficialTournamentSchedule({ eventInfo, categories: cats, brackets, teams: all }).scheduledMatches, all);
+}
+const four = (cat, first) => [first, ...[2, 3, 4].map(i => pair(`${cat}${i}`, cat, p(`${cat} X${i}`), p(`${cat} Y${i}`)))];
+const day = (id, ...categoryIds) => ({ id, name: id, startTime: '08:00', categoryIds, categoryStartTimes: {} });
+
+test('avisa quando o atleta joga em duas categorias no mesmo horário', () => {
+  const all = [...four('a', pair('a1', 'a', p('José  Lima'), p('Ana'))), ...four('b', pair('b1', 'b', p('Rui'), p('jose lima')))];
+  const { confirmed } = conflicts(all, [day('d1', 'a', 'b')]);
+  assert.equal(confirmed.length, 1);
+  assert.equal(confirmed[0].athlete, 'José  Lima');
+  assert.deepEqual(conflicts(all, [day('d1', 'a'), day('d2', 'b')]), { confirmed: [], possible: [] });
+});
+test('mesmo telefone só vale como mesma pessoa se o primeiro nome for igual', () => {
+  const build = name => [...four('a', pair('a1', 'a', p('Léo Dias', '(11) 98888-7777'), p('Ana'))), ...four('b', pair('b1', 'b', p('Rui'), p(name, '11988887777')))];
+  assert.equal(conflicts(build('Leo D. Souza'), [day('d1', 'a', 'b')]).confirmed.length, 1);
+  assert.deepEqual(conflicts(build('Nina Dias'), [day('d1', 'a', 'b')]), { confirmed: [], possible: [] });
+});
+test('jogos encerrados não geram aviso, e os que dependem de resultado aparecem como possíveis', () => {
+  const all = [...four('a', pair('a1', 'a', p('José Lima'), p('Ana'))), ...four('b', pair('b1', 'b', p('Rui'), p('José Lima')))];
+  const played = (b, c) => (c.id === 'a' ? updateMatchScore(b, 'W-R1-M1', 18, 5) : b);
+  const { confirmed, possible } = conflicts(all, [day('d1', 'a', 'b')], played);
+  assert.equal(confirmed.length, 0);
+  assert.deepEqual(possible.map(x => x.athlete), ['José Lima']);
+});

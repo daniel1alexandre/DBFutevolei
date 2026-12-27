@@ -1,0 +1,23 @@
+{
+  "$schema": "./node_modules/wrangler/config-schema.json",
+  "name": "dbfutevolei",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-01",
+  "assets": {
+    "not_found_handling": "single-page-application",
+    "run_worker_first": ["/api/*", "/admin/api/*"]
+  },
+  "d1_databases": [
+    { "binding": "DB", "database_name": "dbfutevolei", "database_id": "347e6875-d8d0-4573-a5da-0685aec7da46", "migrations_dir": "migrations" }
+  ],
+  "durable_objects": {
+    "bindings": [{ "name": "LIVE", "class_name": "TournamentLive" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["TournamentLive"] }],
+  "ratelimits": [
+    { "name": "REGISTRATION_LIMIT", "namespace_id": "7301", "simple": { "limit": 10, "period": 60 } },
+    { "name": "LOGIN_LIMIT", "namespace_id": "7302", "simple": { "limit": 10, "period": 60 } },
+    { "name": "LOGIN_IP_LIMIT", "namespace_id": "7303", "simple": { "limit": 40, "period": 60 } }
+  ],
+  "observability": { "enabled": true }
+}

@@ -189,3 +189,20 @@ input[type="number"] {
     display: none !important;
   }
 }
+
+/* O painel rola por dentro; na impressão precisa ocupar quantas páginas forem necessárias */
+@media print {
+  aside { display: none !important; }
+  html, #root, #root > *, .h-screen, main { background: transparent !important; }
+  .h-screen { height: auto !important; min-height: 0 !important; }
+  .overflow-hidden, .overflow-y-auto { overflow: visible !important; }
+
+  .print-sheet, .print-sheet * {
+    color: #000 !important;
+    background: transparent !important;
+    box-shadow: none !important;
+    border-color: #94a3b8 !important;
+  }
+  .print-sheet li, .print-sheet tr { break-inside: avoid; }
+  .print-sheet select { appearance: none; border: 0 !important; }
+}

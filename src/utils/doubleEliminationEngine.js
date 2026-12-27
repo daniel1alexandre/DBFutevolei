@@ -318,227 +318,115 @@ export function generateDoubleEliminationBracket(teams, category) {
   };
 
   // Automatically resolve any BYE matches in Round 1
-  return autoResolveByes(state);
+  return rebuildBracket(state);
 }
 
+const NO_RESULT = {
+  score1: null, score2: null, sets: [], winnerId: null, loserId: null, isBye: false,
+  isWO: false, woWinner: null, woLoser: null, isRetirement: false, retiredTeam: null,
+};
+const isAutomatic = m => Boolean(m.isBye || (m.isWO && !m.woLoser)); // folga ou W.O. herdado de um jogo anterior
+const wasPlayed = m => m.status === 'COMPLETED' && !isAutomatic(m);
+
 /**
- * Automatically advances teams that have a BYE opponent in Round 1
+ * Recalcula a chave inteira a partir dos resultados lançados.
+ * Os jogos são numerados na ordem em que dependem uns dos outros, então basta uma passada.
+ * Um resultado só continua valendo se as duas duplas do jogo ainda forem as mesmas.
  */
-export function autoResolveByes(state) {
-  const updatedMatches = { ...state.matches };
-  let resolvedAny = false;
+export function rebuildBracket(state) {
+  const matches = Object.fromEntries(Object.entries(state.matches).map(([id, m]) => [id, { ...m }]));
+  const incoming = {}; // jogo -> vagas que ele recebe
+  for (const m of Object.values(matches)) {
+    if (m.nextWinnerMatchId) (incoming[m.nextWinnerMatchId] ||= {})[m.nextWinnerSlot] = { from: m.id, result: 'winnerId' };
+    if (m.nextLoserMatchId) (incoming[m.nextLoserMatchId] ||= {})[m.nextLoserSlot] = { from: m.id, result: 'loserId' };
+  }
+  const teamFrom = ({ from, result }) => {
+    const source = matches[from];
+    if (source.status !== 'COMPLETED') return null;
+    return [source.team1, source.team2].find(t => t?.id === source[result]) || null;
+  };
+  // Duplas que deram W.O. e os pontos que o adversário recebe nos jogos seguintes
+  const walkoverTeams = {};
 
-  do {
-    resolvedAny = false;
-    for (const mId in updatedMatches) {
-      const match = updatedMatches[mId];
-      if (match.status === 'COMPLETED') continue;
-
-      const t1IsBye = match.team1?.isBye;
-      const t2IsBye = match.team2?.isBye;
-
-      if (t1IsBye || t2IsBye) {
-        if (t1IsBye && t2IsBye) {
-          match.status = 'COMPLETED';
-          match.winnerId = match.team1.id;
-          match.loserId = match.team2.id;
-          match.isBye = true;
-          propagateResult(updatedMatches, match, match.team1, match.team2);
-          resolvedAny = true;
-        } else if (t1IsBye && match.team2) {
-          match.status = 'COMPLETED';
-          match.winnerId = match.team2.id;
-          match.loserId = match.team1.id;
-          match.isBye = true;
-          propagateResult(updatedMatches, match, match.team2, match.team1);
-          resolvedAny = true;
-        } else if (t2IsBye && match.team1) {
-          match.status = 'COMPLETED';
-          match.winnerId = match.team1.id;
-          match.loserId = match.team2.id;
-          match.isBye = true;
-          propagateResult(updatedMatches, match, match.team1, match.team2);
-          resolvedAny = true;
-        }
-      } else if (match.team1 && match.team2 && match.status === 'PENDING') {
-        match.status = 'READY';
-      }
+  for (const m of Object.values(matches).sort((x, y) => x.matchNumber - y.matchNumber)) {
+    let changed = false;
+    for (const [slot, source] of Object.entries(incoming[m.id] || {})) {
+      const team = teamFrom(source);
+      if (m[slot] && m[slot].id !== team?.id) changed = true;
+      m[slot] = team;
     }
-  } while (resolvedAny);
+    const { team1, team2 } = m;
+    const played = !changed && wasPlayed(m);
 
-  return { ...state, matches: updatedMatches };
-}
+    if (!played && (changed || m.status === 'COMPLETED')) {
+      Object.assign(m, NO_RESULT, { status: 'PENDING', court: null });
+    }
+    if (!team1 || !team2) continue;
 
-/**
- * Propagate winner and loser forward to their respective next matches
- */
-function propagateResult(matches, match, winningTeam, losingTeam) {
-  // Push Winner
-  if (match.nextWinnerMatchId && winningTeam) {
-    const nextW = matches[match.nextWinnerMatchId];
-    if (nextW) {
-      if (match.nextWinnerSlot === 'team1') nextW.team1 = winningTeam;
-      if (match.nextWinnerSlot === 'team2') nextW.team2 = winningTeam;
-
-      if (nextW.team1 && nextW.team2 && nextW.status === 'PENDING') {
-        nextW.status = 'READY';
+    if (team1.isBye || team2.isBye) {
+      const winner = team1.isBye && !team2.isBye ? team2 : team1;
+      Object.assign(m, { isBye: true, status: 'COMPLETED', winnerId: winner.id, loserId: winner === team1 ? team2.id : team1.id });
+    } else if (played) {
+      if (m.isWO) {
+        walkoverTeams[m.loserId] = Math.max(m.score1, m.score2, 18);
+      } else {
+        // A dupla apareceu e jogou: o W.O. deixa de valer daqui em diante
+        delete walkoverTeams[team1.id];
+        delete walkoverTeams[team2.id];
       }
+    } else if (walkoverTeams[team1.id] || walkoverTeams[team2.id]) {
+      const score1 = walkoverTeams[team1.id] ? 0 : walkoverTeams[team2.id];
+      const score2 = walkoverTeams[team2.id] ? 0 : walkoverTeams[team1.id];
+      const winner = walkoverTeams[team1.id] && !walkoverTeams[team2.id] ? team2 : team1;
+      Object.assign(m, NO_RESULT, {
+        status: 'COMPLETED', isWO: true, score1, score2, sets: [{ s1: score1, s2: score2 }],
+        winnerId: winner.id, loserId: winner === team1 ? team2.id : team1.id,
+      });
+    } else if (m.status === 'PENDING') {
+      m.status = 'READY';
     }
   }
 
-  // Push Loser (to Losers Bracket)
-  if (match.nextLoserMatchId && losingTeam) {
-    const nextL = matches[match.nextLoserMatchId];
-    if (nextL) {
-      if (match.nextLoserSlot === 'team1') nextL.team1 = losingTeam;
-      if (match.nextLoserSlot === 'team2') nextL.team2 = losingTeam;
-
-      if (nextL.team1 && nextL.team2 && nextL.status === 'PENDING') {
-        nextL.status = 'READY';
-      }
-    }
-  }
+  const next = { ...state, matches, walkoverTeams };
+  return { ...next, standings: calculateStandings(next) };
 }
 
 /**
- * Automatically resolves matches where a team forfeited by W.O. in an earlier round.
- * A equipe perdedora por W.O. recebe 0 x 18 em todas as partidas seguintes,
- * avançando o adversário presente automaticamente.
+ * Jogos disputados cujo placar deixou de valer entre duas versões da chave
  */
-export function autoResolveWalkovers(state, targetPoints = 18) {
-  const walkoverTeams = state.walkoverTeams || {};
-  if (Object.keys(walkoverTeams).length === 0) return state;
-
-  const updatedMatches = { ...state.matches };
-  let resolvedAny = false;
-
-  do {
-    resolvedAny = false;
-    for (const mId in updatedMatches) {
-      const match = updatedMatches[mId];
-      if (match.status === 'COMPLETED' || match.isBye) continue;
-
-      const t1 = match.team1;
-      const t2 = match.team2;
-
-      const t1IsWO = t1 && Boolean(walkoverTeams[t1.id]);
-      const t2IsWO = t2 && Boolean(walkoverTeams[t2.id]);
-
-      // Se uma ou ambas as equipes deram W.O.
-      if ((t1IsWO || t2IsWO) && t1 && t2) {
-        if (t1IsWO && t2IsWO) {
-          match.status = 'COMPLETED';
-          match.isWO = true;
-          match.score1 = 0;
-          match.score2 = 0;
-          match.sets = [{ s1: 0, s2: 0 }];
-          match.winnerId = t1.id;
-          match.loserId = t2.id;
-          propagateResult(updatedMatches, match, t1, t2);
-          resolvedAny = true;
-        } else if (t1IsWO) {
-          // Equipe 1 deu W.O.: Equipe 1 recebe 0 e Equipe 2 (vencedora) recebe 18
-          match.status = 'COMPLETED';
-          match.isWO = true;
-          match.score1 = 0;
-          match.score2 = targetPoints;
-          match.sets = [{ s1: 0, s2: targetPoints }];
-          match.winnerId = t2.id;
-          match.loserId = t1.id;
-          propagateResult(updatedMatches, match, t2, t1);
-          resolvedAny = true;
-        } else if (t2IsWO) {
-          // Equipe 2 deu W.O.: Equipe 1 (vencedora) recebe 18 e Equipe 2 recebe 0
-          match.status = 'COMPLETED';
-          match.isWO = true;
-          match.score1 = targetPoints;
-          match.score2 = 0;
-          match.sets = [{ s1: targetPoints, s2: 0 }];
-          match.winnerId = t1.id;
-          match.loserId = t2.id;
-          propagateResult(updatedMatches, match, t1, t2);
-          resolvedAny = true;
-        }
-      }
-    }
-  } while (resolvedAny);
-
-  return { ...state, matches: updatedMatches, walkoverTeams };
+export function findLostResults(before, after) {
+  return Object.values(before.matches)
+    .filter(m => wasPlayed(m) && [m.team1.id, m.team2.id].some(id => ![after.matches[m.id].team1?.id, after.matches[m.id].team2?.id].includes(id)))
+    .map(m => m.matchNumber)
+    .sort((x, y) => x - y);
 }
 
 /**
  * Updates score and advances teams for a played match
  */
 export function updateMatchScore(state, matchId, score1, score2, sets = [], options = {}) {
-  const matches = { ...state.matches };
-  const match = { ...matches[matchId] };
-
-  if (!match || !match.team1 || !match.team2) {
+  const match = state.matches[matchId];
+  if (!match?.team1 || !match.team2) {
     throw new Error('Partida inválida ou incompleta.');
   }
-
-  match.score1 = Number(score1);
-  match.score2 = Number(score2);
-  match.sets = sets.length > 0 ? sets : [{ s1: Number(score1), s2: Number(score2) }];
-
-  if (match.score1 === match.score2) {
+  const s1 = Number(score1), s2 = Number(score2);
+  if (s1 === s2) {
     throw new Error('No futvôlei não há empate. Uma dupla precisa vencer.');
   }
-
-  const winningTeam = match.score1 > match.score2 ? match.team1 : match.team2;
-  const losingTeam = match.score1 > match.score2 ? match.team2 : match.team1;
-
-  match.winnerId = winningTeam.id;
-  match.loserId = losingTeam.id;
-  match.status = 'COMPLETED';
-
-  // Opções de W.O. ou Retirada
-  if (options.isWO) {
-    match.isWO = true;
-    match.woWinner = options.woWinner;
-    match.woLoser = losingTeam.id;
-  } else {
-    match.isWO = false;
-  }
-
-  if (options.isRetirement) {
-    match.isRetirement = true;
-    match.retiredTeam = options.retiredTeam;
-  } else {
-    match.isRetirement = false;
-  }
-
-  matches[matchId] = match;
-
-  // Propagate results
-  propagateResult(matches, match, winningTeam, losingTeam);
-
-  let walkoverTeams = { ...(state.walkoverTeams || {}) };
-  // Se foi W.O., marca a equipe perdedora para receber 0 x 18 nas partidas seguintes
-  if (options.isWO && losingTeam?.id) {
-    walkoverTeams[losingTeam.id] = true;
-  }
-
-  let newState = { ...state, matches, walkoverTeams };
-
-  // Auto-resolve any new BYE encounters that were formed by the propagation
-  newState = autoResolveByes(newState);
-
-  // Auto-resolve matches for teams that gave W.O. in earlier rounds
-  const targetPts = Math.max(match.score1, match.score2, 18);
-  newState = autoResolveWalkovers(newState, targetPts);
-
-  // Compute final standings if Grand Final completed
-  let standings = [...(newState.standings || [])];
-  const gfMatch = newState.matches['GF-M1'];
-  if (gfMatch && gfMatch.status === 'COMPLETED') {
-    standings = calculateStandings(newState);
-  }
-
-  return {
-    ...newState,
-    standings,
+  const [winner, loser] = s1 > s2 ? [match.team1, match.team2] : [match.team2, match.team1];
+  const updated = {
+    ...match,
+    ...NO_RESULT,
+    score1: s1,
+    score2: s2,
+    sets: sets.length > 0 ? sets : [{ s1, s2 }],
+    winnerId: winner.id,
+    loserId: loser.id,
+    status: 'COMPLETED',
+    ...(options.isWO && { isWO: true, woWinner: options.woWinner, woLoser: loser.id }),
+    ...(options.isRetirement && { isRetirement: true, retiredTeam: options.retiredTeam }),
   };
+  return rebuildBracket({ ...state, matches: { ...state.matches, [matchId]: updated } });
 }
 
 /**
@@ -549,8 +437,9 @@ export function calculateStandings(state) {
   if (!gfMatch || gfMatch.status !== 'COMPLETED') return [];
 
   const standings = [];
-  const champion = gfMatch.score1 > gfMatch.score2 ? gfMatch.team1 : gfMatch.team2;
-  const runnerUp = gfMatch.score1 > gfMatch.score2 ? gfMatch.team2 : gfMatch.team1;
+  const byId = (match, id) => [match.team1, match.team2].find(t => t?.id === id);
+  const champion = byId(gfMatch, gfMatch.winnerId);
+  const runnerUp = byId(gfMatch, gfMatch.loserId);
 
   if (champion) standings.push({ place: 1, team: champion, title: 'CAMPEÃO 🏆' });
   if (runnerUp) standings.push({ place: 2, team: runnerUp, title: 'VICE-CAMPEÃO 🥈' });
@@ -561,7 +450,7 @@ export function calculateStandings(state) {
     const lastLfMatchId = lfRounds[lfRounds.length - 1].matchIds[0];
     const lfMatch = state.matches[lastLfMatchId];
     if (lfMatch && lfMatch.status === 'COMPLETED') {
-      const thirdPlace = lfMatch.score1 > lfMatch.score2 ? lfMatch.team2 : lfMatch.team1;
+      const thirdPlace = byId(lfMatch, lfMatch.loserId);
       if (thirdPlace && !thirdPlace.isBye) {
         standings.push({ place: 3, team: thirdPlace, title: '3º LUGAR 🥉' });
       }

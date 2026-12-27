@@ -114,9 +114,9 @@ export default function TournamentManagerModal({
           ) : (
             tournaments.map((tourn) => {
               const isActive = tourn.id === activeTournamentId;
-              const catsCount = Array.isArray(tourn.categories) ? tourn.categories.length : 0;
-              const teamsCount = Array.isArray(tourn.teams) ? tourn.teams.length : 0;
-              const bracketsCount = tourn.brackets ? Object.keys(tourn.brackets).length : 0;
+              const catsCount = tourn.counts?.categories || 0;
+              const teamsCount = tourn.counts?.teams || 0;
+              const bracketsCount = tourn.counts?.brackets || 0;
 
               return (
                 <div

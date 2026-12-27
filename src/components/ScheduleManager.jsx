@@ -24,228 +24,59 @@ import {
   Tag,
   AlertCircle,
 } from 'lucide-react';
-import { getRoundPriority } from '../utils/scheduleEngine';
-import { getMatchSlotSourceLabel } from '../utils/doubleEliminationEngine';
+import {
+  assignAllCategories,
+  buildMultiDaySchedule,
+  findAthleteConflicts,
+  formatDatePt,
+  getCategoryMatches,
+  timeToMinutes,
+} from '../utils/scheduleEngine';
+import { getMaxTeams } from '../types/tournament';
 
-// ─── Helpers ───────────────────────────────────────────────────────────────
-function timeToMinutes(t) {
-  if (!t || typeof t !== 'string') return 480; // default 08:00
-  const [h, m] = t.split(':').map(Number);
-  return (h || 0) * 60 + (m || 0);
-}
-
-function minutesToTime(v) {
-  const newH = Math.floor(v / 60) % 24;
-  const newM = Math.floor(v % 60);
-  return `${String(newH).padStart(2, '0')}:${String(newM).padStart(2, '0')}`;
-}
-
-export function formatDatePt(dateStr) {
-  if (!dateStr) return '';
-  try {
-    const parts = dateStr.split('-');
-    if (parts.length !== 3) return dateStr;
-    const [y, m, d] = parts.map(Number);
-    const dateObj = new Date(y, m - 1, d);
-    const weekdays = ['Dom', 'Seg', 'Ter', 'Qua', 'Qui', 'Sex', 'Sáb'];
-    const wd = weekdays[dateObj.getDay()];
-    return `${String(d).padStart(2, '0')}/${String(m).padStart(2, '0')}/${y} (${wd})`;
-  } catch (e) {
-    return dateStr;
-  }
-}
-
-// ─── Core Scheduling Engine for a Single Day ────────────────────────────────
-function buildDaySchedule({
-  dayInfo,
-  orderedCategoryEntries,
-  startTime,
-  matchDuration,
-  warmupDuration,
-  courtSwitchDuration,
-  activeCourts,
-  categoryCourtsConfig,
-  startMatchCounter = 1,
-}) {
-  const slot = Number(matchDuration) + Number(warmupDuration) + Number(courtSwitchDuration);
-  const dayStartMins = timeToMinutes(dayInfo.startTime || startTime || '08:00');
-  const n = Math.max(activeCourts.length, 1);
-  const free = new Array(n).fill(dayStartMins);
-  const all = [];
-  const sums = [];
-  let counter = startMatchCounter;
-
-  // Sort category entries by their configured start time for this day
-  const sortedCategoryEntries = [...orderedCategoryEntries].sort((a, b) => {
-    const tA = timeToMinutes(dayInfo.categoryStartTimes?.[a.category.id] || dayInfo.startTime || startTime || '08:00');
-    const tB = timeToMinutes(dayInfo.categoryStartTimes?.[b.category.id] || dayInfo.startTime || startTime || '08:00');
-    return tA - tB;
-  });
-
-  sortedCategoryEntries.forEach(({ category: cat, matchesList }) => {
-    const desiredCatStartTime = dayInfo.categoryStartTimes?.[cat.id] || dayInfo.startTime || startTime || '08:00';
-    const desiredCatStartMins = timeToMinutes(desiredCatStartTime);
-
-    const cc = categoryCourtsConfig[cat.id];
-    let allowed = (!cc || cc === 'ALL')
-      ? activeCourts.map((_, i) => i)
-      : activeCourts.map((c, i) => (Array.isArray(cc) && cc.includes(c.id) ? i : -1)).filter(i => i !== -1);
-    if (!allowed.length) allowed = activeCourts.map((_, i) => i);
-
-    const catMatches = [];
-
-    matchesList.forEach(item => {
-      // Find the allowed court that is ready earliest (considering the category start time)
-      let bestCourt = allowed[0];
-      let bestReadyTime = Math.max(free[bestCourt], desiredCatStartMins);
-
-      for (let i = 1; i < allowed.length; i++) {
-        const c = allowed[i];
-        const readyTime = Math.max(free[c], desiredCatStartMins);
-        if (readyTime < bestReadyTime) {
-          bestReadyTime = readyTime;
-          bestCourt = c;
-        } else if (readyTime === bestReadyTime && free[c] < free[bestCourt]) {
-          bestCourt = c;
-        }
-      }
-
-      const s = bestReadyTime;
-      const co = activeCourts[bestCourt] || { id: `court-${bestCourt + 1}`, name: `Quadra ${bestCourt + 1}` };
-
-      const matchObj = {
-        ...item,
-        dayId: dayInfo.id,
-        dayName: dayInfo.name,
-        dayDate: dayInfo.date,
-        courtIndex: bestCourt,
-        court: co,
-        slotStartMins: s,
-        slotEndMins: s + slot,
-        timeFormatted: minutesToTime(s),
-        warmupTime: minutesToTime(s),
-        gameStartTime: minutesToTime(s + Number(warmupDuration)),
-        gameEndTime: minutesToTime(s + Number(warmupDuration) + Number(matchDuration)),
-        slotEndTime: minutesToTime(s + slot),
-      };
-
-      catMatches.push(matchObj);
-      all.push(matchObj);
-      free[bestCourt] = s + slot;
-    });
-
-    const catActualStart = catMatches.length > 0
-      ? Math.min(...catMatches.map(m => m.slotStartMins))
-      : desiredCatStartMins;
-    const catActualEnd = catMatches.length > 0
-      ? Math.max(...catMatches.map(m => m.slotEndMins))
-      : desiredCatStartMins;
-    const dm = catActualEnd - catActualStart;
-
-    sums.push({
-      category: cat,
-      dayId: dayInfo.id,
-      dayName: dayInfo.name,
-      dayDate: dayInfo.date,
-      matchesCount: matchesList.length,
-      configuredStartTime: desiredCatStartTime,
-      startTimeFormatted: minutesToTime(catActualStart),
-      endTimeFormatted: minutesToTime(catActualEnd),
-      durationHours: (dm / 60).toFixed(1),
-      durationMins: dm,
-      delayed: catMatches.length > 0 && catActualStart > desiredCatStartMins,
-      delayMinutes: catMatches.length > 0 ? Math.max(0, catActualStart - desiredCatStartMins) : 0,
-    });
-  });
-
-  // Sort matches chronologically across all categories on this day
-  all.sort((a, b) => {
-    if (a.slotStartMins !== b.slotStartMins) {
-      return a.slotStartMins - b.slotStartMins;
-    }
-    return a.courtIndex - b.courtIndex;
-  });
-
-  all.forEach(m => {
-    m.matchOrder = counter++;
-  });
-
-  const dayActualStart = all.length > 0 ? Math.min(...all.map(m => m.slotStartMins)) : dayStartMins;
-  const dayActualEnd = all.length > 0 ? Math.max(...all.map(m => m.slotEndMins)) : dayStartMins;
-  const dayDurationMins = dayActualEnd - dayActualStart;
-
-  return {
-    scheduledMatches: all,
-    categorySummaries: sums,
-    dayStats: {
-      totalMatches: all.length,
-      dayStartTime: minutesToTime(dayActualStart),
-      dayEndTime: minutesToTime(dayActualEnd),
-      dayDurationHours: (dayDurationMins / 60).toFixed(1),
-      courtsUsed: n,
-      totalSlotMinutes: slot,
-    },
-    nextMatchCounter: counter,
-  };
-}
-
-// ─── Multi-Day Scheduling Builder ───────────────────────────────────────────
-function buildMultiDaySchedule({
-  days,
-  categories,
-  categoryCourtsConfig,
-  sharedParams,
-  getMatchesForCategory,
-}) {
-  let globalCounter = 1;
-  const daysResults = [];
-  const allScheduledMatches = [];
-  const allCategorySummaries = [];
-
-  days.forEach(day => {
-    const dayCategories = (day.categoryIds || [])
-      .map(id => categories.find(c => c.id === id))
-      .filter(Boolean);
-
-    const orderedEntries = dayCategories.map(cat => ({
-      category: cat,
-      matchesList: getMatchesForCategory(cat, day),
-    }));
-
-    const dayRes = buildDaySchedule({
-      ...sharedParams,
-      dayInfo: day,
-      startTime: day.startTime || sharedParams.startTime || '08:00',
-      orderedCategoryEntries: orderedEntries,
-      categoryCourtsConfig,
-      startMatchCounter: globalCounter,
-    });
-
-    globalCounter = dayRes.nextMatchCounter;
-    daysResults.push({
-      day,
-      dayCategories,
-      ...dayRes,
-    });
-    allScheduledMatches.push(...dayRes.scheduledMatches);
-    allCategorySummaries.push(...dayRes.categorySummaries);
-  });
-
-  const totalSlot = Number(sharedParams.matchDuration) + Number(sharedParams.warmupDuration) + Number(sharedParams.courtSwitchDuration);
-
-  return {
-    daysResults,
-    scheduledMatches: allScheduledMatches,
-    categorySummaries: allCategorySummaries,
-    overallStats: {
-      totalMatches: allScheduledMatches.length,
-      totalDays: days.length,
-      courtsUsed: sharedParams.activeCourts.length,
-      totalSlotMinutes: totalSlot,
-      tournamentStartTime: daysResults[0]?.dayStats?.dayStartTime || days[0]?.startTime || '08:00',
-      tournamentEndTime: daysResults[daysResults.length - 1]?.dayStats?.dayEndTime || '18:00',
-    },
-  };
+// ─── Atletas com jogos no mesmo horário ─────────────────────────────────────
+function AthleteConflicts({ confirmed, possible, showDay }) {
+  if (!confirmed.length && !possible.length) return null;
+  const tone = confirmed.length
+    ? 'bg-rose-500/10 border-rose-500/40 text-rose-200'
+    : 'bg-amber-500/10 border-amber-500/40 text-amber-200';
+  return (
+    <section role="status" className={`no-print p-4 rounded-2xl border text-xs space-y-3 ${tone}`}>
+      <div className="flex items-start gap-2.5">
+        <AlertTriangle className="w-5 h-5 flex-shrink-0" />
+        <div>
+          <p className="font-bold text-sm text-white">
+            {confirmed.length ? 'Atletas com jogos no mesmo horário' : 'Atletas que podem ter jogos no mesmo horário'}
+          </p>
+          <p className="mt-0.5">Mude o horário de início de uma das categorias, ou coloque as duas em dias diferentes.</p>
+        </div>
+      </div>
+      {confirmed.length > 0 && (
+        <ul className="space-y-2 max-h-60 overflow-y-auto">
+          {confirmed.map(({ athlete, matches }) => (
+            <li key={`${athlete}/${matches.map(m => `${m.categoryId}/${m.id}`).join('/')}`} className="p-2.5 rounded-xl bg-slate-950/60 border border-slate-800">
+              <strong className="text-white">{athlete}</strong>
+              {matches.map(m => (
+                <span key={`${m.categoryId}/${m.id}`} className="block text-slate-300 mt-0.5">
+                  {showDay && `${m.dayName}, `}{m.timeFormatted} às {m.slotEndTime} · {m.court.name} · {m.category.name}, jogo #{m.matchNumber}
+                </span>
+              ))}
+            </li>
+          ))}
+        </ul>
+      )}
+      {possible.length > 0 && (
+        <details open={!confirmed.length}>
+          <summary className="cursor-pointer font-semibold">
+            {possible.length === 1 ? '1 atleta pode' : `${possible.length} atletas podem`} ter jogos juntos, dependendo dos próximos resultados
+          </summary>
+          <ul className="mt-2 space-y-1 max-h-40 overflow-y-auto text-slate-300">
+            {possible.map(p => <li key={`${p.athlete}/${p.categories.join()}`}><strong className="text-white">{p.athlete}</strong>: {p.categories.join(' e ')}</li>)}
+          </ul>
+        </details>
+      )}
+    </section>
+  );
 }
 
 // ─── ProgramacaoPrevia Card ────────────────────────────────────────────────
@@ -691,7 +522,7 @@ function ProgramacaoOficial({ scheduleResult, eventInfo, categories }) {
               {filteredMatches.length === 0 ? (
                 <tr><td colSpan="8" className="py-8 text-center text-slate-500 text-xs">Nenhum jogo encontrado para os filtros selecionados.</td></tr>
               ) : filteredMatches.map(m => (
-                <tr key={m.id} className="hover:bg-slate-800/30 transition-colors">
+                <tr key={`${m.categoryId}/${m.id}`} className="hover:bg-slate-800/30 transition-colors">
                   <td className="py-3 px-3 font-mono text-slate-500">{m.matchOrder}</td>
                   <td className="py-3 px-3 whitespace-nowrap">
                     <span className="px-2 py-0.5 rounded-lg bg-amber-500/10 text-amber-300 font-bold border border-amber-500/20 text-[10px]">
@@ -751,7 +582,7 @@ export default function ScheduleManager({
   onNavigateToBracket,
   isReadOnly = false,
 }) {
-  const [subMenu, setSubMenu] = useState('config');
+  const [subMenu, setSubMenu] = useState(isReadOnly ? 'oficial' : 'config');
   const [oficialTab, setOficialTab] = useState('previa');
 
   const savedConfig = eventInfo?.scheduleConfig || {};
@@ -1005,12 +836,13 @@ export default function ScheduleManager({
   // ─── Multi-Day Prévia Schedule ───
   const previaSchedule = useMemo(() => {
     return buildMultiDaySchedule({
-      days,
+      days: assignAllCategories(days, categories),
       categories,
       categoryCourtsConfig,
       sharedParams,
       getMatchesForCategory: (cat, day) => {
-        const nSlots = Number(cat.maxTeams) || 0;
+        // Sem limite de duplas, a prévia usa as que já estão inscritas
+        const nSlots = getMaxTeams(cat) ?? teams.filter(t => t.categoryId === cat.id).length;
         const matchesList = [];
         if (nSlots >= 2) {
           const total = Math.max(1, (2 * nSlots) - 2);
@@ -1035,81 +867,20 @@ export default function ScheduleManager({
         return matchesList;
       },
     });
-  }, [days, categories, categoryCourtsConfig, matchDuration, warmupDuration, courtSwitchDuration, activeCourts]);
+  }, [days, categories, teams, categoryCourtsConfig, matchDuration, warmupDuration, courtSwitchDuration, activeCourts]);
 
   // ─── Multi-Day Oficial Schedule ───
   const oficialSchedule = useMemo(() => {
     return buildMultiDaySchedule({
-      days,
+      days: assignAllCategories(days, categories),
       categories,
       categoryCourtsConfig,
       sharedParams,
-      getMatchesForCategory: (cat, day) => {
-        const catTeams = teams.filter(t => t.categoryId === cat.id);
-        const bracket = brackets[cat.id];
-        const hasRealBracket = bracket && bracket.matches && Object.keys(bracket.matches).length > 0;
-        const matchesList = [];
-
-        if (hasRealBracket) {
-          Object.values(bracket.matches)
-            .filter(m => !m.isBye && !m.isByeMatch)
-            .sort((a, b) => {
-              const prioA = getRoundPriority(a.bracket || a.type, a.round);
-              const prioB = getRoundPriority(b.bracket || b.type, b.round);
-              if (prioA !== prioB) {
-                return prioA - prioB;
-              }
-              return (a.round || 1) - (b.round || 1);
-            })
-            .forEach(m => {
-              const t1 = m.team1?.displayName || (m.team1?.isBye ? 'Folga' : getMatchSlotSourceLabel(m, 'team1', bracket.matches));
-              const t2 = m.team2?.displayName || (m.team2?.isBye ? 'Folga' : getMatchSlotSourceLabel(m, 'team2', bracket.matches));
-              const bType = m.bracket || m.type;
-              const roundName = bType === 'GRAND_FINAL'
-                ? 'Grande Final'
-                : `${bType === 'WINNERS' ? 'Chave Principal' : 'Repescagem'} - Rodada ${m.round || 1}`;
-              const matchScore = (m.score1 !== null && m.score1 !== undefined && m.score2 !== null && m.score2 !== undefined)
-                ? `${m.score1} x ${m.score2}`
-                : (m.score ? `${m.score.team1 || 0} x ${m.score.team2 || 0}` : null);
-              matchesList.push({
-                id: m.id,
-                realMatchId: m.id,
-                category: cat,
-                categoryId: cat.id,
-                roundName: m.roundName || roundName,
-                team1Name: t1,
-                team2Name: t2,
-                status: m.status || 'PENDING',
-                score: matchScore,
-              });
-            });
-        } else {
-          const nTeams = catTeams.length;
-          if (nTeams >= 2) {
-            const total = Math.max(1, (2 * nTeams) - 2);
-            for (let i = 1; i <= total; i++) {
-              let phase = 'Fase Classificatória';
-              if (i === total) phase = 'Grande Final';
-              else if (i >= total - 2) phase = 'Semifinal / Repescagem';
-              else if (i <= Math.ceil(total / 2)) phase = 'Rodada Inicial';
-              matchesList.push({
-                id: `sim-${day.id}-${cat.id}-${i}`,
-                realMatchId: null,
-                category: cat,
-                categoryId: cat.id,
-                roundName: `${phase} (Jogo ${i})`,
-                team1Name: catTeams[(i * 2 - 2) % (catTeams.length || 1)]?.displayName || `Dupla ${i * 2 - 1}`,
-                team2Name: catTeams[(i * 2 - 1) % (catTeams.length || 1)]?.displayName || `Dupla ${i * 2}`,
-                status: 'ESTIMATED',
-                score: null,
-              });
-            }
-          }
-        }
-        return matchesList;
-      },
+      getMatchesForCategory: (cat, day) => getCategoryMatches(cat, day, brackets, teams),
     });
   }, [days, categories, teams, brackets, categoryCourtsConfig, matchDuration, warmupDuration, courtSwitchDuration, activeCourts]);
+
+  const conflicts = useMemo(() => findAthleteConflicts(oficialSchedule.scheduledMatches, teams), [oficialSchedule, teams]);
 
   const subMenuTabs = [
     { id: 'config', label: 'Configuração da Programação', icon: Sliders },
@@ -1141,6 +912,8 @@ export default function ScheduleManager({
           </button>
         )}
       </div>
+
+      <AthleteConflicts {...conflicts} showDay={days.length > 1} />
 
       {/* Sub-menu Navigation */}
       <div className="no-print flex items-center gap-1 bg-slate-900/80 border border-slate-800 rounded-2xl p-1.5">

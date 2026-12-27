@@ -9,7 +9,6 @@ import {
   DollarSign, 
   Users, 
   Trophy, 
-  Shirt, 
   Phone, 
   Calendar, 
   Building, 
@@ -32,33 +31,13 @@ export default function ReportsCenter({
   categories = [],
   brackets = {},
   eventInfo = {},
+  canFinancial = true,
 }) {
   // Report Mode: Preset vs Custom Builder
   const [activeReportType, setActiveReportType] = useState('INSCRICOES');
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('ALL');
   const [selectedPaymentStatusFilter, setSelectedPaymentStatusFilter] = useState('ALL');
   const [searchTerm, setSearchTerm] = useState('');
-
-  // State for tracking individual shirt delivery per athlete: { 'teamId-1': true/false, 'teamId-2': true/false }
-  const [deliveredShirts, setDeliveredShirts] = useState(() => {
-    try {
-      const saved = localStorage.getItem('futvolei_delivered_shirts');
-      return saved ? JSON.parse(saved) : {};
-    } catch {
-      return {};
-    }
-  });
-
-  const toggleShirtDelivery = (teamId, playerNum) => {
-    setDeliveredShirts(prev => {
-      const key = `${teamId}-${playerNum}`;
-      const updated = { ...prev, [key]: !prev[key] };
-      try {
-        localStorage.setItem('futvolei_delivered_shirts', JSON.stringify(updated));
-      } catch {}
-      return updated;
-    });
-  };
 
   // Custom Report Builder Fields configuration
   const [customTitle, setCustomTitle] = useState('Relatório Personalizado do Torneio');
@@ -185,22 +164,6 @@ export default function ReportsCenter({
     return list;
   }, [filteredTeams, categories]);
 
-  // Shirt Size aggregation
-  const shirtStats = useMemo(() => {
-    const stats = { P: 0, M: 0, G: 0, GG: 0, XG: 0, OUTRO: 0, TOTAL: 0 };
-    filteredTeams.forEach(t => {
-      [t.player1, t.player2].forEach(p => {
-        if (p) {
-          stats.TOTAL++;
-          const sz = (p.shirtSize || 'M').toUpperCase();
-          if (stats[sz] !== undefined) stats[sz]++;
-          else stats.OUTRO++;
-        }
-      });
-    });
-    return stats;
-  }, [filteredTeams]);
-
   // Financial aggregates
   const financialStats = useMemo(() => {
     let expected = 0;
@@ -255,14 +218,6 @@ export default function ReportsCenter({
         const teamExpected = p1.fee + p2.fee;
         const status = (p1.status === 'PAID_FULL' && p2.status === 'PAID_FULL') || total >= teamExpected ? 'QUITADO' : total > 0 ? 'PARCIAL' : 'PENDENTE';
         csvContent += `"${t.displayName}";"${cat?.name || ''}";"${t.player1?.name || ''}";"${p1.amount}";"${p1.method || 'PIX'}";"${t.player2?.name || ''}";"${p2.amount}";"${p2.method || 'PIX'}";"${total}";"${status}"\r\n`;
-      });
-    } else if (activeReportType === 'REGATAS') {
-      csvContent += 'Dupla;Categoria;Jogador 1;Camisa 1;Entregue 1;Jogador 2;Camisa 2;Entregue 2\r\n';
-      filteredTeams.forEach(t => {
-        const cat = categories.find(c => c.id === t.categoryId);
-        const ent1 = deliveredShirts[`${t.id}-1`] ? 'SIM' : 'NÃO';
-        const ent2 = deliveredShirts[`${t.id}-2`] ? 'SIM' : 'NÃO';
-        csvContent += `"${t.displayName}";"${cat?.name || ''}";"${t.player1?.name || ''}";"${t.player1?.shirtSize || 'M'}";"${ent1}";"${t.player2?.name || ''}";"${t.player2?.shirtSize || 'M'}";"${ent2}"\r\n`;
       });
     } else {
       csvContent += 'Dupla;Categoria;Atleta 1;Camisa 1;Tel 1;Atleta 2;Camisa 2;Tel 2;Cidade;Status Pagamento\r\n';
@@ -334,6 +289,7 @@ export default function ReportsCenter({
           Relação Geral de Inscritos
         </button>
 
+        {canFinancial && (
         <button
           onClick={() => setActiveReportType('ORDEM_PAGAMENTO')}
           className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap border ${
@@ -345,7 +301,9 @@ export default function ReportsCenter({
           <ArrowDownUp className="w-4 h-4" />
           Ordem de Pagamento (Quem Pagou Primeiro)
         </button>
+        )}
 
+        {canFinancial && (
         <button
           onClick={() => setActiveReportType('FINANCEIRO')}
           className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap border ${
@@ -357,19 +315,9 @@ export default function ReportsCenter({
           <DollarSign className="w-4 h-4" />
           Financeiro & Cotas
         </button>
+        )}
 
-        <button
-          onClick={() => setActiveReportType('REGATAS')}
-          className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap border ${
-            activeReportType === 'REGATAS'
-              ? 'bg-purple-500 text-slate-950 border-purple-400'
-              : 'bg-slate-900/80 text-slate-300 border-slate-800 hover:bg-slate-800'
-          }`}
-        >
-          <Shirt className="w-4 h-4" />
-          Controle de Camisas & Tamanhos
-        </button>
-
+        {canFinancial && (
         <button
           onClick={() => setActiveReportType('CUSTOM')}
           className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all whitespace-nowrap border ${
@@ -381,6 +329,7 @@ export default function ReportsCenter({
           <Sparkles className="w-4 h-4 text-amber-400" />
           Personalizado (Monte o Seu)
         </button>
+        )}
       </div>
 
       {/* Report Filters and Customizer Bar */}
@@ -528,7 +477,6 @@ export default function ReportsCenter({
               )}
               {activeReportType === 'ORDEM_PAGAMENTO' && '⚡ Ordem Cronológica de Pagamentos (Quem Pagou Primeiro)'}
               {activeReportType === 'FINANCEIRO' && '💰 Relatório Financeiro e Controle de Cotas'}
-              {activeReportType === 'REGATAS' && '👕 Grade de Produção e Entrega de Camisas / Uniformes'}
               {activeReportType === 'CUSTOM' && `✨ ${customTitle}`}
             </h3>
             {activeReportType === 'CUSTOM' && customDescription && (
@@ -563,27 +511,6 @@ export default function ReportsCenter({
               <p className="text-base font-extrabold text-cyan-400 print:text-black mt-0.5">
                 {financialStats.paidAthletes} de {financialStats.totalAthletes} ({financialStats.percentPaid}%)
               </p>
-            </div>
-          </div>
-        )}
-
-        {/* SHIRT SIZE AGGREGATION HIGHLIGHT (If Regatas) */}
-        {activeReportType === 'REGATAS' && (
-          <div className="mb-6 p-4 rounded-xl bg-slate-900/80 print:bg-gray-100 border border-slate-800 print:border-gray-300">
-            <h4 className="font-bold text-xs text-purple-300 print:text-black uppercase tracking-wider mb-2">
-              Resumo Consolidado de Tamanhos para Confecção
-            </h4>
-            <div className="grid grid-cols-3 sm:grid-cols-6 gap-2 text-center text-xs">
-              {['P', 'M', 'G', 'GG', 'XG'].map(size => (
-                <div key={size} className="p-2 rounded-lg bg-slate-950 print:bg-white border border-slate-800 print:border-gray-300">
-                  <span className="text-[10px] text-slate-400 print:text-gray-600 block">Tamanho {size}</span>
-                  <strong className="text-base text-purple-400 print:text-black font-extrabold">{shirtStats[size] || 0}</strong>
-                </div>
-              ))}
-              <div className="p-2 rounded-lg bg-purple-950/40 print:bg-gray-200 border border-purple-800/50 print:border-gray-400">
-                <span className="text-[10px] text-purple-300 print:text-gray-700 block font-bold">Total Geral</span>
-                <strong className="text-base text-purple-300 print:text-black font-black">{shirtStats.TOTAL}</strong>
-              </div>
             </div>
           </div>
         )}
@@ -624,17 +551,6 @@ export default function ReportsCenter({
                     <th className="py-2.5 px-3">Jogador 2 (Pago / Método)</th>
                     <th className="py-2.5 px-3">Total Dupla</th>
                     <th className="py-2.5 px-3">Status</th>
-                  </>
-                )}
-
-                {activeReportType === 'REGATAS' && (
-                  <>
-                    <th className="py-2.5 px-3">Jogador 1</th>
-                    <th className="py-2.5 px-3 text-center">Camisa 1</th>
-                    <th className="py-2.5 px-3 text-center">Entregue 1?</th>
-                    <th className="py-2.5 px-3">Jogador 2</th>
-                    <th className="py-2.5 px-3 text-center">Camisa 2</th>
-                    <th className="py-2.5 px-3 text-center">Entregue 2?</th>
                   </>
                 )}
 
@@ -845,73 +761,6 @@ export default function ReportsCenter({
                               } print:bg-transparent print:text-black`}>
                                 {isPaid ? 'QUITADO' : teamTotal > 0 ? 'PARCIAL (50%)' : 'PENDENTE'}
                               </span>
-                            </td>
-                          </>
-                        )}
-
-                        {/* REPORT: REGATAS / CAMISAS */}
-                        {activeReportType === 'REGATAS' && (
-                          <>
-                            {/* Player 1 */}
-                            <td className="py-2.5 px-3 font-semibold text-slate-200 print:text-black">
-                              {team.player1?.name || 'Jogador 1'}
-                            </td>
-                            <td className="py-2.5 px-3 text-center">
-                              <span className="font-bold px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 print:text-black print:border print:border-black">
-                                {team.player1?.shirtSize || 'M'}
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-3 text-center">
-                              <button
-                                type="button"
-                                onClick={() => toggleShirtDelivery(team.id, 1)}
-                                title={deliveredShirts[`${team.id}-1`] ? 'Camisa entregue ao Atleta 1 (clique para alternar)' : 'Marcar como entregue ao Atleta 1'}
-                                className={`inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
-                                  deliveredShirts[`${team.id}-1`]
-                                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 print:bg-transparent print:border-black print:text-black'
-                                    : 'bg-slate-900 text-slate-400 border-slate-700 hover:border-slate-500 print:border-black'
-                                }`}
-                              >
-                                {deliveredShirts[`${team.id}-1`] ? (
-                                  <>
-                                    <Check className="w-3.5 h-3.5 text-emerald-400 print:text-black" />
-                                    <span>Entregue</span>
-                                  </>
-                                ) : (
-                                  <span className="w-3.5 h-3.5 border border-slate-500 print:border-black rounded inline-block" />
-                                )}
-                              </button>
-                            </td>
-
-                            {/* Player 2 */}
-                            <td className="py-2.5 px-3 font-semibold text-slate-200 print:text-black">
-                              {team.player2?.name || 'Jogador 2'}
-                            </td>
-                            <td className="py-2.5 px-3 text-center">
-                              <span className="font-bold px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 print:text-black print:border print:border-black">
-                                {team.player2?.shirtSize || 'M'}
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-3 text-center">
-                              <button
-                                type="button"
-                                onClick={() => toggleShirtDelivery(team.id, 2)}
-                                title={deliveredShirts[`${team.id}-2`] ? 'Camisa entregue ao Atleta 2 (clique para alternar)' : 'Marcar como entregue ao Atleta 2'}
-                                className={`inline-flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg text-xs font-bold border transition-all cursor-pointer ${
-                                  deliveredShirts[`${team.id}-2`]
-                                    ? 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40 print:bg-transparent print:border-black print:text-black'
-                                    : 'bg-slate-900 text-slate-400 border-slate-700 hover:border-slate-500 print:border-black'
-                                }`}
-                              >
-                                {deliveredShirts[`${team.id}-2`] ? (
-                                  <>
-                                    <Check className="w-3.5 h-3.5 text-emerald-400 print:text-black" />
-                                    <span>Entregue</span>
-                                  </>
-                                ) : (
-                                  <span className="w-3.5 h-3.5 border border-slate-500 print:border-black rounded inline-block" />
-                                )}
-                              </button>
                             </td>
                           </>
                         )}

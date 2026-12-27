@@ -23,7 +23,8 @@ import {
   AlertCircle,
   ArrowUpRight
 } from 'lucide-react';
-import { PAYMENT_STATUS, SHIRT_SIZES, getAthletePayment, getAthleteOtherCategories } from '../types/tournament';
+import { PAYMENT_STATUS, SHIRT_SIZES, getAthletePayment, getAthleteOtherCategories, getEntryFee, getMaxTeams, getSecondCategoryFee, getTeamPaymentStatus, withAthleteStatus } from '../types/tournament';
+import CategoryTeamsTools from './CategoryTeamsTools';
 
 export default function TeamsManager({ 
   teams, 
@@ -36,7 +37,10 @@ export default function TeamsManager({
   eventInfo,
   onGoToPayments,
   onGoToCategories,
-  isReadOnly = false
+  isReadOnly = false,
+  canFinancial = true,
+  drawnCategoryIds = [],
+  isPublished = false
 }) {
   const [searchTerm, setSearchTerm] = useState('');
   const [paymentFilter, setPaymentFilter] = useState('ALL');
@@ -120,13 +124,13 @@ export default function TeamsManager({
       player1Phone: team.player1?.phone || '',
       player1Instagram: team.player1?.instagram || '',
       player1ShirtSize: team.player1?.shirtSize || 'M',
-      player1Fee: p1Pay.fee,
+      player1Fee: p1Pay.baseFee,
       player2Name: team.player2?.name || '',
       player2Nickname: team.player2?.nickname || '',
       player2Phone: team.player2?.phone || '',
       player2Instagram: team.player2?.instagram || '',
       player2ShirtSize: team.player2?.shirtSize || 'M',
-      player2Fee: p2Pay.fee,
+      player2Fee: p2Pay.baseFee,
       city: team.city || '',
       isSeed: Boolean(team.isSeed),
       seedRank: team.seedRank || '',
@@ -147,9 +151,33 @@ export default function TeamsManager({
     }
 
     const cat = categories.find(c => c.id === formData.categoryId) || selectedCategory;
-    const p1Fee = Number(formData.player1Fee || cat?.entryFee || 70);
-    const p2Fee = Number(formData.player2Fee || cat?.entryFee || 70);
-    const duplaTotalFee = p1Fee + p2Fee;
+    // O limite vale para a inscrição pelo site; a organização pode abrir exceção, mas sabendo disso
+    const max = getMaxTeams(cat);
+    const enrolled = teams.filter(t => t.categoryId === cat?.id && t.id !== editingTeam?.id).length;
+    if (max !== null && enrolled >= max && editingTeam?.categoryId !== cat?.id
+      && !window.confirm(`A categoria ${cat.name} já tem ${enrolled} de ${max} duplas permitidas. Cadastrar mesmo assim?`)) return;
+
+    const feeOf = value => (value === '' || value === null || value === undefined ? getEntryFee(cat) : Number(value));
+    const fees = { 1: feeOf(formData.player1Fee), 2: feeOf(formData.player2Fee) };
+
+    // Se o status da dupla não mudou no formulário, cada atleta mantém o seu (um pode estar pago e o outro não)
+    const editedPayment = n => {
+      const oldCategory = categories.find(c => c.id === editingTeam.categoryId);
+      const { baseFee, ...current } = getAthletePayment(editingTeam, n, getEntryFee(oldCategory));
+      if (formData.paymentStatus !== (editingTeam.paymentStatus || 'PENDING')) {
+        return withAthleteStatus({ ...current, amount: 0, baseFee: fees[n] }, formData.paymentStatus);
+      }
+      const paidInFull = current.status === 'PAID_FULL' && current.amount === baseFee;
+      return { ...current, fee: fees[n], amount: paidInFull ? fees[n] : current.amount };
+    };
+    const newPayment = n => {
+      const status = fees[n] === 0 && formData.paymentStatus === 'PENDING' ? 'EXEMPT' : formData.paymentStatus;
+      return withAthleteStatus({ baseFee: fees[n], amount: 0, method: formData.paymentMethod || 'PIX' }, status);
+    };
+    const payment1 = editingTeam ? editedPayment(1) : newPayment(1);
+    const payment2 = editingTeam ? editedPayment(2) : newPayment(2);
+    const paymentStatus = getTeamPaymentStatus(payment1.status, payment2.status);
+    const paidAmount = payment1.amount + payment2.amount;
 
     const displayName = `${formData.player1Nickname || formData.player1Name.split(' ')[0]} & ${formData.player2Nickname || formData.player2Name.split(' ')[0]}`;
 
@@ -158,43 +186,39 @@ export default function TeamsManager({
         if (t.id === editingTeam.id) {
           return {
             ...t,
+            isTest: undefined, // editada pela organização: deixa de ser dupla de teste
             categoryId: formData.categoryId,
             displayName,
             city: formData.city,
             isSeed: formData.isSeed,
             seedRank: formData.isSeed && formData.seedRank ? Number(formData.seedRank) : null,
-            paymentStatus: formData.paymentStatus,
+            paymentStatus,
             paymentMethod: formData.paymentMethod,
-            paidAmount: formData.paymentStatus === 'EXEMPT' ? 0 : Number(formData.paidAmount || (formData.paymentStatus === 'PAID_FULL' ? duplaTotalFee : 0)),
+            paidAmount,
             paymentNotes: formData.paymentNotes,
             player1: {
+              ...t.player1,
               name: formData.player1Name,
               nickname: formData.player1Nickname,
               phone: formData.player1Phone,
               instagram: formData.player1Instagram,
               shirtSize: formData.player1ShirtSize,
-              payment: formData.paymentStatus === 'EXEMPT' 
-                ? { status: 'EXEMPT', amount: 0, fee: 0 } 
-                : { ...(t.player1?.payment || {}), fee: p1Fee, amount: formData.paymentStatus === 'PAID_FULL' ? p1Fee : (t.player1?.payment?.amount || 0), status: formData.paymentStatus },
+              payment: payment1,
             },
             player2: {
+              ...t.player2,
               name: formData.player2Name,
               nickname: formData.player2Nickname,
               phone: formData.player2Phone,
               instagram: formData.player2Instagram,
               shirtSize: formData.player2ShirtSize,
-              payment: formData.paymentStatus === 'EXEMPT' 
-                ? { status: 'EXEMPT', amount: 0, fee: 0 } 
-                : { ...(t.player2?.payment || {}), fee: p2Fee, amount: formData.paymentStatus === 'PAID_FULL' ? p2Fee : (t.player2?.payment?.amount || 0), status: formData.paymentStatus },
+              payment: payment2,
             },
           };
         }
         return t;
       }));
     } else {
-      const isExempt = formData.paymentStatus === 'EXEMPT';
-      const initialPaid = isExempt ? 0 : (formData.paymentStatus === 'PAID_FULL' ? (Number(formData.paidAmount) || duplaTotalFee) : Number(formData.paidAmount || 0));
-
       const newTeam = {
         id: `team-${Date.now()}`,
         categoryId: formData.categoryId,
@@ -202,9 +226,9 @@ export default function TeamsManager({
         city: formData.city,
         isSeed: formData.isSeed,
         seedRank: formData.isSeed && formData.seedRank ? Number(formData.seedRank) : null,
-        paymentStatus: formData.paymentStatus,
+        paymentStatus,
         paymentMethod: formData.paymentMethod,
-        paidAmount: initialPaid,
+        paidAmount,
         paymentNotes: formData.paymentNotes,
         createdAt: new Date().toISOString(),
         player1: {
@@ -213,12 +237,7 @@ export default function TeamsManager({
           phone: formData.player1Phone,
           instagram: formData.player1Instagram,
           shirtSize: formData.player1ShirtSize,
-          payment: {
-            status: isExempt ? 'EXEMPT' : (formData.paymentStatus === 'PAID_FULL' ? 'PAID_FULL' : 'PENDING'),
-            amount: isExempt ? 0 : (formData.paymentStatus === 'PAID_FULL' ? p1Fee : 0),
-            fee: isExempt ? 0 : p1Fee,
-            method: formData.paymentMethod || 'PIX',
-          }
+          payment: payment1,
         },
         player2: {
           name: formData.player2Name,
@@ -226,12 +245,7 @@ export default function TeamsManager({
           phone: formData.player2Phone,
           instagram: formData.player2Instagram,
           shirtSize: formData.player2ShirtSize,
-          payment: {
-            status: isExempt ? 'EXEMPT' : (formData.paymentStatus === 'PAID_FULL' ? 'PAID_FULL' : 'PENDING'),
-            amount: isExempt ? 0 : (formData.paymentStatus === 'PAID_FULL' ? p2Fee : 0),
-            fee: isExempt ? 0 : p2Fee,
-            method: formData.paymentMethod || 'PIX',
-          }
+          payment: payment2,
         },
       };
       setTeams([newTeam, ...teams]);
@@ -247,44 +261,9 @@ export default function TeamsManager({
     }
   };
 
-  // Toggle quick payment status
-  const handleQuickPaymentToggle = (team) => {
-    const nextStatus = team.paymentStatus === 'PAID_FULL' ? 'PENDING' : 'PAID_FULL';
-    const cat = categories.find(c => c.id === team.categoryId) || selectedCategory;
-    const entryFee = cat ? cat.entryFee : 70;
-    const p1Pay = getAthletePayment(team, 1, entryFee);
-    const p2Pay = getAthletePayment(team, 2, entryFee);
-    const nextAmount = nextStatus === 'PAID_FULL' ? (p1Pay.fee + p2Pay.fee) : 0;
-
-    setTeams(teams.map(t => t.id === team.id ? {
-      ...t,
-      paymentStatus: nextStatus,
-      paidAmount: nextAmount,
-      paymentDate: nextStatus === 'PAID_FULL' ? new Date().toISOString().slice(0, 10) : null,
-      player1: {
-        ...t.player1,
-        payment: {
-          ...t.player1?.payment,
-          status: nextStatus,
-          amount: nextStatus === 'PAID_FULL' ? p1Pay.fee : 0,
-          date: nextStatus === 'PAID_FULL' ? new Date().toISOString().slice(0, 10) : null,
-        }
-      },
-      player2: {
-        ...t.player2,
-        payment: {
-          ...t.player2?.payment,
-          status: nextStatus,
-          amount: nextStatus === 'PAID_FULL' ? p2Pay.fee : 0,
-          date: nextStatus === 'PAID_FULL' ? new Date().toISOString().slice(0, 10) : null,
-        }
-      }
-    } : t));
-  };
-
   // Filtered Teams & Individual Athlete Metrics
   const categoryTeams = teams.filter(t => t.categoryId === selectedCategoryId);
-  const selectedCatFee = selectedCategory?.entryFee || 70;
+  const selectedCatFee = getEntryFee(selectedCategory);
 
   let totalAthletesCount = 0;
   let paidAthletesCount = 0;
@@ -417,7 +396,7 @@ export default function TeamsManager({
             )}
 
             <p className="text-xs sm:text-sm text-slate-400 mt-1">
-              Inscrição: <strong className="text-emerald-400">R$ {selectedCategory?.entryFee ?? 0} / atleta</strong> (R$ {(selectedCategory?.entryFee ?? 0) * 2} por dupla){selectedCategory?.secondCategoryFee ? <span className="text-amber-400 font-semibold ml-1.5">• 2ª Cat: R$ {selectedCategory.secondCategoryFee}</span> : null} • Regra: Set até <strong className="text-amber-300">{selectedCategory?.pointsToWin ?? 18} pts</strong> (+2)
+              Inscrição: <strong className="text-emerald-400">R$ {selectedCategory?.entryFee ?? 0} / atleta</strong> (R$ {(selectedCategory?.entryFee ?? 0) * 2} por dupla){getSecondCategoryFee(selectedCategory) !== null ? <span className="text-amber-400 font-semibold ml-1.5">• 2ª Cat: R$ {getSecondCategoryFee(selectedCategory)}</span> : null} • Regra: Set até <strong className="text-amber-300">{selectedCategory?.pointsToWin ?? 18} pts</strong> (+2)
             </p>
           </div>
 
@@ -451,6 +430,16 @@ export default function TeamsManager({
           </div>
         </div>
       </div>
+
+      {!isReadOnly && (
+        <CategoryTeamsTools
+          category={selectedCategory}
+          teams={teams}
+          setTeams={setTeams}
+          isDrawn={drawnCategoryIds.includes(selectedCategory?.id)}
+          isPublished={isPublished}
+        />
+      )}
 
       {/* 4 Interactive Summary Cards for Athletes (Todos, Pagos, Isentos, Pendentes) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -743,7 +732,7 @@ export default function TeamsManager({
                                 : 'bg-rose-500/20 text-rose-300 border-rose-500/35'
                             }`}>
                               {p1Pay.status === 'PAID_FULL' ? (
-                                <><CheckCircle2 className="w-3 h-3 text-emerald-400" /> Pago (R$ {p1Pay.amount})</>
+                                <><CheckCircle2 className="w-3 h-3 text-emerald-400" /> Pago{canFinancial ? ` (R$ ${p1Pay.amount})` : ''}</>
                               ) : p1Pay.status === 'EXEMPT' ? (
                                 <><ShieldCheck className="w-3 h-3 text-purple-400" /> Isento</>
                               ) : (
@@ -825,7 +814,7 @@ export default function TeamsManager({
                                 : 'bg-rose-500/20 text-rose-300 border-rose-500/35'
                             }`}>
                               {p2Pay.status === 'PAID_FULL' ? (
-                                <><CheckCircle2 className="w-3 h-3 text-emerald-400" /> Pago (R$ {p2Pay.amount})</>
+                                <><CheckCircle2 className="w-3 h-3 text-emerald-400" /> Pago{canFinancial ? ` (R$ ${p2Pay.amount})` : ''}</>
                               ) : p2Pay.status === 'PAID_HALF' ? (
                                 <><Clock className="w-3 h-3 text-cyan-400" /> 50% (R$ {p2Pay.amount})</>
                               ) : p2Pay.status === 'EXEMPT' ? (
@@ -876,14 +865,14 @@ export default function TeamsManager({
                   className={`mt-4 pt-3 border-t flex items-center justify-between gap-2 ${cardColorConfig.footerBorder}`}
                   onClick={(e) => e.stopPropagation()}
                 >
-                  <button
+                  {canFinancial && <button
                     onClick={() => onGoToPayments && onGoToPayments(team.id, 1)}
                     title="Ir para o Financeiro desta dupla"
                     className={`px-2.5 py-1.5 rounded-lg text-xs font-bold border flex items-center gap-1.5 transition-all shadow-sm active:scale-95 ${cardColorConfig.financeBtn}`}
                   >
                     <CreditCard className="w-3.5 h-3.5" />
                     <span>Financeiro</span>
-                  </button>
+                  </button>}
 
                   <div className="flex items-center gap-1">
                     <button
@@ -893,20 +882,20 @@ export default function TeamsManager({
                     >
                       <Share2 className="w-4 h-4" />
                     </button>
-                    <button
+                    {!isReadOnly && <button
                       onClick={() => handleOpenEdit(team)}
                       title="Editar Dupla"
                       className={`p-1.5 rounded-lg transition-colors ${cardColorConfig.actionBtn}`}
                     >
                       <Edit3 className="w-4 h-4" />
-                    </button>
-                    <button
+                    </button>}
+                    {!isReadOnly && <button
                       onClick={() => handleDeleteTeam(team.id, team.displayName)}
                       title="Excluir Dupla"
                       className="p-1.5 rounded-lg bg-rose-950/60 border border-rose-800/70 hover:bg-rose-900 text-rose-300 hover:text-white transition-colors"
                     >
                       <Trash2 className="w-4 h-4" />
-                    </button>
+                    </button>}
                   </div>
                 </div>
               </div>
@@ -984,13 +973,13 @@ export default function TeamsManager({
                           <Sparkles className="w-3.5 h-3.5 text-purple-400 flex-shrink-0" />
                           <span className="truncate">Inscrito também em: <strong className="text-white">{p1DetectedOther.map(c => c.categoryName).join(', ')}</strong></span>
                         </div>
-                        {modalCat?.secondCategoryFee && (
+                        {getSecondCategoryFee(modalCat) !== null && (
                           <button
                             type="button"
-                            onClick={() => setFormData({ ...formData, player1Fee: modalCat.secondCategoryFee })}
+                            onClick={() => setFormData({ ...formData, player1Fee: getSecondCategoryFee(modalCat) })}
                             className="px-2 py-0.5 rounded bg-purple-600/30 hover:bg-purple-600/50 text-purple-200 border border-purple-400/40 text-[10px] font-bold whitespace-nowrap cursor-pointer transition-colors flex-shrink-0"
                           >
-                            Aplicar 2ª Cat: R$ {modalCat.secondCategoryFee}
+                            Aplicar 2ª Cat: R$ {getSecondCategoryFee(modalCat)}
                           </button>
                         )}
                       </div>
@@ -1065,8 +1054,8 @@ export default function TeamsManager({
                           <input
                             type="number"
                             min="0"
-                            step="5"
-                            placeholder={String(modalCat?.entryFee || 70)}
+                            step="any"
+                            placeholder={String(getEntryFee(modalCat))}
                             value={formData.player1Fee ?? ''}
                             onChange={(e) => setFormData({ ...formData, player1Fee: e.target.value })}
                             className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-emerald-400 font-bold focus:outline-none focus:border-amber-500"
@@ -1076,7 +1065,7 @@ export default function TeamsManager({
                       <div className="flex items-end pb-1 text-[10px] text-slate-500">
                         {p1DetectedOther.length > 0 
                           ? '💡 2ª Categoria: valor especial para o atleta.' 
-                          : `Padrão da categoria: R$ ${modalCat?.entryFee || 70}.`}
+                          : `Padrão da categoria: R$ ${getEntryFee(modalCat)}.`}
                       </div>
                     </div>
                   </div>
@@ -1100,13 +1089,13 @@ export default function TeamsManager({
                           <Sparkles className="w-3.5 h-3.5 text-purple-400 flex-shrink-0" />
                           <span className="truncate">Inscrito também em: <strong className="text-white">{p2DetectedOther.map(c => c.categoryName).join(', ')}</strong></span>
                         </div>
-                        {modalCat?.secondCategoryFee && (
+                        {getSecondCategoryFee(modalCat) !== null && (
                           <button
                             type="button"
-                            onClick={() => setFormData({ ...formData, player2Fee: modalCat.secondCategoryFee })}
+                            onClick={() => setFormData({ ...formData, player2Fee: getSecondCategoryFee(modalCat) })}
                             className="px-2 py-0.5 rounded bg-purple-600/30 hover:bg-purple-600/50 text-purple-200 border border-purple-400/40 text-[10px] font-bold whitespace-nowrap cursor-pointer transition-colors flex-shrink-0"
                           >
-                            Aplicar 2ª Cat: R$ {modalCat.secondCategoryFee}
+                            Aplicar 2ª Cat: R$ {getSecondCategoryFee(modalCat)}
                           </button>
                         )}
                       </div>
@@ -1181,8 +1170,8 @@ export default function TeamsManager({
                           <input
                             type="number"
                             min="0"
-                            step="5"
-                            placeholder={String(modalCat?.entryFee || 70)}
+                            step="any"
+                            placeholder={String(getEntryFee(modalCat))}
                             value={formData.player2Fee ?? ''}
                             onChange={(e) => setFormData({ ...formData, player2Fee: e.target.value })}
                             className="w-full pl-8 pr-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-emerald-400 font-bold focus:outline-none focus:border-amber-500"
@@ -1192,7 +1181,7 @@ export default function TeamsManager({
                       <div className="flex items-end pb-1 text-[10px] text-slate-500">
                         {p2DetectedOther.length > 0 
                           ? '💡 2ª Categoria: valor especial para o atleta.' 
-                          : `Padrão da categoria: R$ ${modalCat?.entryFee || 70}.`}
+                          : `Padrão da categoria: R$ ${getEntryFee(modalCat)}.`}
                       </div>
                     </div>
                   </div>
@@ -1214,6 +1203,7 @@ export default function TeamsManager({
                   <label className="block text-xs font-semibold text-slate-300 mb-1">Status Pagamento</label>
                   <select
                     value={formData.paymentStatus}
+                    disabled={!canFinancial}
                     onChange={(e) => {
                       const newStatus = e.target.value;
                       setFormData({ 

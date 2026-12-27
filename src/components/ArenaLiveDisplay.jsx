@@ -33,6 +33,7 @@ import {
 } from '../utils/scheduleEngine';
 
 export default function ArenaLiveDisplay({ 
+  teams = [],
   eventInfo, 
   brackets = {}, 
   categories = [], 
@@ -56,8 +57,9 @@ export default function ArenaLiveDisplay({
       eventInfo,
       categories,
       brackets,
+      teams,
     });
-  }, [eventInfo, categories, brackets]);
+  }, [eventInfo, categories, brackets, teams]);
 
   const days = scheduleData.days || [];
   

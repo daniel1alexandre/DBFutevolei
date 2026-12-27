@@ -12,6 +12,7 @@ import {
   FileText, 
   User, 
   KeyRound, 
+  Shirt,
   LogOut, 
   Lock, 
   Eye, 
@@ -27,6 +28,7 @@ import {
   Flame,
   LayoutDashboard
 } from 'lucide-react';
+import { can } from '../utils/permissions';
 
 export default function Sidebar({
   activeTab,
@@ -39,18 +41,15 @@ export default function Sidebar({
   onSelectTournament,
   onOpenTournamentManager,
   onClearTournament,
-  onDeleteTournament,
   onOpenNewTournamentModal,
   onOpenSettingsModal,
   onOpenUserManager,
-  onOpenLogin,
   currentUser,
+  onChangePassword,
   onLogout,
   teamsCount = 0,
   hasBracket = false,
-  isReadOnly = false,
   isOpen = true,
-  onToggleSidebar,
   isMobile = false,
   onCloseMobile
 }) {
@@ -60,10 +59,8 @@ export default function Sidebar({
 
   const activeTournament = tournaments.find(t => t.id === activeTournamentId) || tournaments[0] || null;
 
-  const isAdmin = currentUser?.role === 'ADMIN';
-  const isGuest = !currentUser || currentUser?.role === 'VIEWER';
-  const canAccessFinancial = isAdmin || Boolean(currentUser?.permissions?.manageFinancial);
-  const canManageTournaments = isAdmin || Boolean(currentUser?.permissions?.manageTournaments);
+  const canManageTournaments = can(currentUser, 'manageTournaments');
+  const canManageUsers = can(currentUser, 'manageUsers');
 
   // Close dropdown on outside click
   useEffect(() => {
@@ -126,7 +123,7 @@ export default function Sidebar({
       icon: FileText,
       color: 'text-teal-400',
       activeColor: 'bg-teal-500/20 text-teal-300 border-teal-500/40',
-      visible: true,
+      visible: can(currentUser, 'manageTeams') || can(currentUser, 'manageFinancial'),
     },
     {
       id: 'payments',
@@ -134,7 +131,15 @@ export default function Sidebar({
       icon: CreditCard,
       color: 'text-emerald-400',
       activeColor: 'bg-emerald-500/20 text-emerald-300 border-emerald-500/40',
-      visible: canAccessFinancial,
+      visible: can(currentUser, 'manageFinancial'),
+    },
+    {
+      id: 'uniforms',
+      label: 'Uniformes',
+      icon: Shirt,
+      color: 'text-pink-400',
+      activeColor: 'bg-pink-500/20 text-pink-300 border-pink-500/40',
+      visible: can(currentUser, 'manageTeams'),
     },
     {
       id: 'categories',
@@ -143,7 +148,7 @@ export default function Sidebar({
       color: 'text-purple-400',
       activeColor: 'bg-purple-500/20 text-purple-300 border-purple-500/40',
       badge: categories.length > 0 ? categories.length : null,
-      visible: !isGuest || isAdmin,
+      visible: can(currentUser, 'manageCategories'),
     },
   ];
 
@@ -414,7 +419,7 @@ export default function Sidebar({
               </button>
 
               {/* Usuários & Permissões (Admin) */}
-              {isAdmin && (
+              {canManageUsers && (
                 <button
                   onClick={onOpenUserManager}
                   title={isCollapsed ? 'Usuários & Permissões' : undefined}
@@ -423,12 +428,12 @@ export default function Sidebar({
                   }`}
                 >
                   <KeyRound className="w-4 h-4 text-amber-400 flex-shrink-0" />
-                  {!isCollapsed && <span>Usuários & Senhas</span>}
+                  {!isCollapsed && <span>Usuários & Permissões</span>}
                 </button>
               )}
 
               {/* Configurações & Backup (Admin) */}
-              {isAdmin && (
+              {canManageTournaments && (
                 <button
                   onClick={onOpenSettingsModal}
                   title={isCollapsed ? 'Configurações e Backup' : undefined}
@@ -462,17 +467,6 @@ export default function Sidebar({
 
         {/* 5. Footer: User Session & Logout */}
         <div className="p-3 border-t border-slate-800/90 bg-slate-950/60">
-          {!currentUser ? (
-            <button
-              onClick={onOpenLogin}
-              className={`w-full flex items-center gap-2 py-2.5 px-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-xs shadow-glow-amber transition-all ${
-                isCollapsed ? 'justify-center' : 'justify-center'
-              }`}
-            >
-              <Lock className="w-4 h-4 flex-shrink-0" />
-              {!isCollapsed && <span>Fazer Login</span>}
-            </button>
-          ) : (
             <div className={`flex items-center gap-2 ${isCollapsed ? 'flex-col justify-center' : 'justify-between'}`}>
               <div className="flex items-center gap-2 min-w-0">
                 <div className="w-8 h-8 rounded-xl bg-amber-500/20 border border-amber-500/40 flex items-center justify-center text-amber-400 font-bold text-xs flex-shrink-0">
@@ -484,12 +478,19 @@ export default function Sidebar({
                       {currentUser?.name || currentUser?.username}
                     </span>
                     <span className="text-[10px] font-semibold text-amber-400 uppercase tracking-wider block">
-                      {currentUser?.role === 'ADMIN' ? 'Admin' : currentUser?.role === 'OPERATOR' ? 'Mesário' : 'Visitante'}
+                      {currentUser?.role === 'ADMIN' ? 'Admin' : currentUser?.role === 'OPERATOR' ? 'Mesário' : 'Visualizador'}
                     </span>
                   </div>
                 )}
               </div>
 
+              <button
+                onClick={onChangePassword}
+                title="Trocar minha senha"
+                className={`w-8 h-8 rounded-xl bg-slate-900 text-slate-400 hover:text-amber-400 transition-colors flex items-center justify-center flex-shrink-0 border border-slate-800 ${isCollapsed ? '' : 'ml-auto'}`}
+              >
+                <KeyRound className="w-4 h-4" />
+              </button>
               <button
                 onClick={onLogout}
                 title="Sair / Desconectar"
@@ -498,7 +499,6 @@ export default function Sidebar({
                 <LogOut className="w-4 h-4" />
               </button>
             </div>
-          )}
         </div>
 
       </aside>

@@ -42,19 +42,21 @@ export default function TournamentBracket({
   onOpenLiveArena,
   onUpdateCourt,
   isReadOnly = false,
-  activeTournamentId = ''
+  canDraw = false,
+  isPublic = false,
+  shareSlug = null
 }) {
   const [activeBracketView, setActiveBracketView] = useState('ALL'); // 'ALL', 'WINNERS', 'LOSERS', 'FINAL'
   const [copiedShare, setCopiedShare] = useState(false);
 
   // Compartilhar link de visualização dos jogos (somente leitura para o público)
   const handleSharePublicBracket = async () => {
-    const origin = window.location.origin;
-    const path = window.location.pathname;
-    const catId = selectedCategoryId || category?.id || '';
-    const tournParam = activeTournamentId ? `&tournament=${encodeURIComponent(activeTournamentId)}` : '';
-    const catParam = catId ? `&category=${encodeURIComponent(catId)}` : '';
-    const shareUrl = `${origin}${path}?view=public&tab=bracket${tournParam}${catParam}`;
+    if (!shareSlug) {
+      alert('Publique o torneio primeiro, no botão "Não publicado" no topo da tela.');
+      return;
+    }
+    const categoryId = selectedCategoryId || category?.id || '';
+    const shareUrl = `${window.location.origin}/t/${shareSlug}?categoria=${encodeURIComponent(categoryId)}`;
 
     try {
       if (navigator.clipboard && navigator.clipboard.writeText) {
@@ -287,7 +289,7 @@ export default function TournamentBracket({
                 {advancedTeam ? `${advancedTeam.displayName} em folga` : 'Confronto com Folga (BYE)'}
               </p>
               <p className="text-[10px] text-purple-300/80">
-                Avançou direto • Digitação desabilitada
+                Avançou direto, sem precisar jogar
               </p>
             </div>
           </div>
@@ -435,7 +437,7 @@ export default function TournamentBracket({
         </div>
 
         {/* Footer & Court Selection & Score trigger */}
-        {isBye ? (
+        {isPublic && (isBye || !isCompleted) ? null : isBye ? (
           <div className="mt-3.5 pt-2.5 border-t border-purple-500/20 flex items-center justify-between gap-2">
             <div className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-slate-950/70 border border-slate-800/80 text-slate-500 text-[11px] font-semibold select-none cursor-not-allowed">
               <Coffee className="w-3.5 h-3.5 text-purple-400/70" />
@@ -586,9 +588,9 @@ export default function TournamentBracket({
         </div>
 
         {hasValidBracket ? (
-          <div className="flex flex-wrap items-center gap-3 self-end md:self-center">
+          <div className="flex flex-wrap items-center gap-3 w-full md:w-auto md:self-center">
             {/* View Switchers */}
-            <div className="flex items-center gap-1.5 bg-slate-950/80 p-1 rounded-xl border border-slate-800">
+            <div className="flex flex-wrap items-center gap-1.5 bg-slate-950/80 p-1 rounded-xl border border-slate-800">
               <button
                 onClick={() => setActiveBracketView('ALL')}
                 className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all ${
@@ -624,7 +626,7 @@ export default function TournamentBracket({
             </div>
 
             {/* Actions */}
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
               {/* Botão de Compartilhar Link Público dos Jogos */}
               <button
                 onClick={handleSharePublicBracket}
@@ -648,6 +650,7 @@ export default function TournamentBracket({
                 )}
               </button>
 
+              {!isPublic && (<>
               <button
                 onClick={onOpenLiveArena}
                 title="Abrir Modo Telão da Arena"
@@ -657,21 +660,22 @@ export default function TournamentBracket({
               </button>
               <button
                 onClick={() => onResetBracket && onResetBracket(category?.id)}
-                disabled={isReadOnly}
-                title={isReadOnly ? 'Apenas visualização: faça login para cancelar o sorteio' : `Cancelar sorteio da categoria ${category?.name || ''}`}
+                disabled={!canDraw}
+                title={!canDraw ? 'Você não tem permissão para cancelar o sorteio' : `Cancelar sorteio da categoria ${category?.name || ''}`}
                 className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-950/70 hover:bg-rose-900/90 text-rose-300 hover:text-rose-200 border border-rose-800/80 text-xs font-bold transition-all active:scale-95 disabled:opacity-40 disabled:cursor-not-allowed shadow-sm cursor-pointer"
               >
                 <XCircle className="w-4 h-4 text-rose-400" />
                 <span>Cancelar Sorteio</span>
               </button>
+              </>)}
             </div>
           </div>
         ) : (
           <div className="flex items-center gap-2">
             <button
               onClick={() => onOpenDrawModal && onOpenDrawModal(category?.id)}
-              disabled={isReadOnly}
-              title={isReadOnly ? 'Apenas visualização: faça login para realizar o sorteio' : 'Realizar Sorteio'}
+              disabled={!canDraw}
+              title={!canDraw ? 'Você não tem permissão para realizar o sorteio' : 'Realizar Sorteio'}
               className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold text-xs shadow-glow-amber transition-all transform hover:scale-105 disabled:opacity-40 disabled:cursor-not-allowed disabled:transform-none cursor-pointer"
             >
               <Shuffle className="w-4 h-4" />
@@ -694,8 +698,8 @@ export default function TournamentBracket({
           </p>
           <button
             onClick={() => onOpenDrawModal && onOpenDrawModal(category?.id)}
-            disabled={isReadOnly}
-            title={isReadOnly ? 'Apenas visualização: faça login para realizar o sorteio' : 'Realizar Sorteio'}
+            disabled={!canDraw}
+            title={!canDraw ? 'Você não tem permissão para realizar o sorteio' : 'Realizar Sorteio'}
             className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-bold text-sm shadow-glow-amber transition-all transform hover:scale-105 disabled:opacity-40 disabled:cursor-not-allowed disabled:transform-none cursor-pointer"
           >
             <Shuffle className="w-4 h-4" />
