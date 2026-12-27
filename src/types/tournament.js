@@ -182,6 +182,17 @@ export function repriceCategory(teams, before, after) {
 
 export const SHIRT_SIZES = ['P', 'M', 'G', 'GG', 'XG'];
 
+// Dados obrigatórios da ficha do atleta. Devolve o que falta corrigir, ou null se está completa.
+export function getAthleteFormError(player, n) {
+  const filled = value => String(value || '').trim();
+  const digits = filled(player?.phone).replace(/\D/g, '');
+  if (filled(player?.name).split(/\s+/).length < 2) return `Informe o nome completo (nome e sobrenome) do Atleta ${n}.`;
+  if (!filled(player?.nickname)) return `Informe o apelido do Atleta ${n}.`;
+  if (digits.length < 10 || digits.length > 13) return `Informe o WhatsApp do Atleta ${n} com DDD.`;
+  if (!filled(player?.shirtSize)) return `Escolha o tamanho da camisa do Atleta ${n}.`;
+  return null;
+}
+
 // Default courts — used only as initial value when no courts exist in eventInfo
 export const DEFAULT_COURTS = [
   { id: 'court-1', name: 'Quadra 1', description: '' },

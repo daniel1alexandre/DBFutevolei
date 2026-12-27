@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Layers, Plus, Edit2, Trash2, CheckCircle2, DollarSign, Users, Award, Shield, ListPlus } from 'lucide-react';
+import { Layers, Plus, Edit2, Trash2, CheckCircle2, DollarSign, Users, Award, ListPlus } from 'lucide-react';
 import { UNLIMITED_TEAMS, getMaxTeams, getMissingDefaultCategories, repriceCategory } from '../types/tournament';
 
 export default function CategoryManager({ 
@@ -211,7 +211,6 @@ export default function CategoryManager({
         {categories.map((cat) => {
           const categoryTeams = teams.filter(t => t.categoryId === cat.id);
           const paidTeams = categoryTeams.filter(t => t.paymentStatus === 'PAID_FULL');
-          const totalRevenue = categoryTeams.reduce((sum, t) => sum + (t.paidAmount || 0), 0);
           const isSelected = selectedCategoryId === cat.id;
 
           return (

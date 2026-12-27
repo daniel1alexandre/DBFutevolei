@@ -1,29 +1,23 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { getMatchSlotSourceLabel } from '../utils/doubleEliminationEngine';
-import { 
-  GitBranch, 
-  Trophy, 
-  Play, 
-  Flame, 
-  CheckCircle2, 
-  Clock, 
-  ChevronRight, 
+import {
+  GitBranch,
+  Trophy,
+  Flame,
+  CheckCircle2,
+  Clock,
+  ChevronRight,
   ChevronLeft,
-  Tv, 
-  Shuffle, 
-  ShieldAlert, 
+  Tv,
+  Shuffle,
   Crown,
-  Sparkles,
-  ArrowRight,
-  Maximize2,
   XCircle,
   Coffee,
   Lock,
   Hand,
   Share2,
   Check,
-  Link2,
-  Edit3
+  Edit3,
 } from 'lucide-react';
 
 export default function TournamentBracket({ 

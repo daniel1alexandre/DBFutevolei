@@ -1,5 +1,15 @@
 import React, { useState } from 'react';
-import { Shuffle, Sparkles, Trophy, Play, CheckCircle2, RefreshCw, AlertTriangle, ArrowRight, Lock, CreditCard } from 'lucide-react';
+import {
+  Shuffle,
+  Sparkles,
+  Trophy,
+  Play,
+  CheckCircle2,
+  RefreshCw,
+  AlertTriangle,
+  Lock,
+  CreditCard,
+} from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { performSeededDraw, performRandomDraw, prepareDrawAnimationSteps } from '../utils/drawEngine';
 import { getAthletePayment } from '../types/tournament';
@@ -11,7 +21,8 @@ export default function DrawModal({
   categories = [], 
   selectedCategoryId, 
   setSelectedCategoryId,
-  onApplyDraw
+  onApplyDraw,
+  onGoToPayments, // ausente para quem não acessa o financeiro
 }) {
   const [drawMode, setDrawMode] = useState('SEEDED'); // 'SEEDED' or 'RANDOM'
   const [isDrawing, setIsDrawing] = useState(false);
@@ -296,12 +307,13 @@ export default function DrawModal({
                   </div>
                 </div>
 
+                {onGoToPayments && (
                 <div className="pt-2 border-t border-rose-500/20 flex items-center justify-end">
                   <button
                     type="button"
                     onClick={() => {
                       onClose();
-                      setActiveTab('payments');
+                      onGoToPayments();
                     }}
                     className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold text-xs shadow-md transition-all active:scale-95"
                   >
@@ -309,6 +321,7 @@ export default function DrawModal({
                     Ir para o Financeiro Regularizar
                   </button>
                 </div>
+                )}
               </div>
             )}
           </div>

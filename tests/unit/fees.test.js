@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getAthletePayment, getSecondCategoryFee, getTeamPaymentStatus, withAthleteStatus, getMaxTeams, repriceCategory } from '../../src/types/tournament.js';
+import { getAthletePayment, getSecondCategoryFee, getTeamPaymentStatus, withAthleteStatus, getAthleteFormError, getMaxTeams, repriceCategory } from '../../src/types/tournament.js';
 import { athleteFee, buildRegistration } from '../../worker/registration.js';
 
 const team = payment => ({ player1: { name: 'Ana', payment }, player2: { name: 'Bia' } });
@@ -21,7 +21,7 @@ test('categoria gratuita não cobra nada, nem na 2ª categoria', () => {
   assert.equal(getAthletePayment(team(), 1, 0).fee, 0);
   assert.equal(getSecondCategoryFee(free), null);
   assert.equal(athleteFee(free, true), 0);
-  const person = n => ({ name: `Atleta ${n}`, phone: `1199999000${n}`, shirtSize: 'M' });
+  const person = n => ({ name: `Atleta ${n}`, phone: `1199999000${n}`, nickname: `A${n}`, shirtSize: 'M' });
   const saved = buildRegistration({ displayName: 'AB', player1: person(1), player2: person(2) }, { id: 'c', ...free }, [], []);
   assert.equal(saved.paymentStatus, 'EXEMPT');
   assert.equal(saved.player1.payment.fee, 0);
@@ -62,4 +62,11 @@ test('novo valor da categoria chega só a quem ainda não pagou', () => {
 });
 test('limite de duplas: padrão, número livre e sem limite', () => {
   assert.deepEqual([getMaxTeams({}), getMaxTeams({ maxTeams: 13 }), getMaxTeams({ maxTeams: 999 })], [16, 13, null]);
+});
+test('ficha do atleta: nome completo, apelido, WhatsApp com DDD e camisa', () => {
+  const ok = { name: 'Rafael Barbosa', nickname: 'Rafa', phone: '(11) 98765-4321', shirtSize: 'G' };
+  assert.equal(getAthleteFormError(ok, 1), null);
+  for (const [missing, text] of [[{ name: 'Rafael ' }, /nome completo/], [{ nickname: '  ' }, /apelido/], [{ phone: '98765-4321' }, /WhatsApp/], [{ shirtSize: '' }, /camisa/]]) {
+    assert.match(getAthleteFormError({ ...ok, ...missing }, 2), text);
+  }
 });

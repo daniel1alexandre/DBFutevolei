@@ -1,29 +1,34 @@
 import React, { useState } from 'react';
-import { 
-  Users, 
-  Plus, 
-  Search, 
-  Phone, 
-  AtSign, 
-  MapPin, 
-  CheckCircle, 
-  Clock, 
-  ShieldCheck, 
-  MoreVertical, 
-  Edit3, 
-  Trash2, 
-  Share2, 
-  DollarSign, 
-  Shirt, 
-  Sparkles, 
-  ExternalLink, 
+import {
+  Users,
+  Plus,
+  Search,
+  AtSign,
+  MapPin,
+  Clock,
+  ShieldCheck,
+  Edit3,
+  Trash2,
+  Share2,
+  Shirt,
+  Sparkles,
   MessageCircle,
   CreditCard,
   CheckCircle2,
   AlertCircle,
-  ArrowUpRight
+  ArrowUpRight,
 } from 'lucide-react';
-import { PAYMENT_STATUS, SHIRT_SIZES, getAthletePayment, getAthleteOtherCategories, getEntryFee, getMaxTeams, getSecondCategoryFee, getTeamPaymentStatus, withAthleteStatus } from '../types/tournament';
+import {
+  SHIRT_SIZES,
+  getAthleteFormError,
+  getAthletePayment,
+  getAthleteOtherCategories,
+  getEntryFee,
+  getMaxTeams,
+  getSecondCategoryFee,
+  getTeamPaymentStatus,
+  withAthleteStatus,
+} from '../types/tournament';
 import CategoryTeamsTools from './CategoryTeamsTools';
 
 export default function TeamsManager({ 
@@ -56,13 +61,13 @@ export default function TeamsManager({
     player1Nickname: '',
     player1Phone: '',
     player1Instagram: '',
-    player1ShirtSize: 'M',
+    player1ShirtSize: '',
     player1Fee: '',
     player2Name: '',
     player2Nickname: '',
     player2Phone: '',
     player2Instagram: '',
-    player2ShirtSize: 'M',
+    player2ShirtSize: '',
     player2Fee: '',
     city: '',
     isSeed: false,
@@ -90,13 +95,13 @@ export default function TeamsManager({
       player1Nickname: '',
       player1Phone: '',
       player1Instagram: '',
-      player1ShirtSize: 'M',
+      player1ShirtSize: '',
       player1Fee: catFee,
       player2Name: '',
       player2Nickname: '',
       player2Phone: '',
       player2Instagram: '',
-      player2ShirtSize: 'M',
+      player2ShirtSize: '',
       player2Fee: catFee,
       city: '',
       isSeed: false,
@@ -123,13 +128,13 @@ export default function TeamsManager({
       player1Nickname: team.player1?.nickname || '',
       player1Phone: team.player1?.phone || '',
       player1Instagram: team.player1?.instagram || '',
-      player1ShirtSize: team.player1?.shirtSize || 'M',
+      player1ShirtSize: team.player1?.shirtSize || '',
       player1Fee: p1Pay.baseFee,
       player2Name: team.player2?.name || '',
       player2Nickname: team.player2?.nickname || '',
       player2Phone: team.player2?.phone || '',
       player2Instagram: team.player2?.instagram || '',
-      player2ShirtSize: team.player2?.shirtSize || 'M',
+      player2ShirtSize: team.player2?.shirtSize || '',
       player2Fee: p2Pay.baseFee,
       city: team.city || '',
       isSeed: Boolean(team.isSeed),
@@ -145,8 +150,10 @@ export default function TeamsManager({
   // Save Team
   const handleSaveTeam = (e) => {
     e.preventDefault();
-    if (!formData.player1Name.trim() || !formData.player2Name.trim()) {
-      alert('Preencha o nome de ambos os atletas da dupla.');
+    const athlete = n => ({ name: formData[`player${n}Name`], nickname: formData[`player${n}Nickname`], phone: formData[`player${n}Phone`], shirtSize: formData[`player${n}ShirtSize`] });
+    const error = getAthleteFormError(athlete(1), 1) || getAthleteFormError(athlete(2), 2);
+    if (error) {
+      alert(error);
       return;
     }
 
@@ -998,10 +1005,12 @@ export default function TeamsManager({
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-400 mb-0.5">Apelido no Futvôlei</label>
+                        <label className="block text-[11px] text-slate-400 mb-0.5">Apelido no Futvôlei *</label>
                         <input
                           type="text"
                           placeholder="Ex: Canhotinha"
+                          required
+                          maxLength={40}
                           value={formData.player1Nickname}
                           onChange={(e) => setFormData({ ...formData, player1Nickname: e.target.value })}
                           className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-amber-500"
@@ -1011,9 +1020,10 @@ export default function TeamsManager({
 
                     <div className="grid grid-cols-3 gap-2">
                       <div className="col-span-1 sm:col-span-1">
-                        <label className="block text-[11px] text-slate-400 mb-0.5">WhatsApp / Fone</label>
+                        <label className="block text-[11px] text-slate-400 mb-0.5">WhatsApp / Fone *</label>
                         <input
-                          type="text"
+                          type="tel"
+                          required
                           placeholder="(11) 98765-4321"
                           value={formData.player1Phone}
                           onChange={(e) => setFormData({ ...formData, player1Phone: e.target.value })}
@@ -1031,12 +1041,14 @@ export default function TeamsManager({
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-400 mb-0.5">Camisa</label>
+                        <label className="block text-[11px] text-slate-400 mb-0.5">Camisa *</label>
                         <select
+                          required
                           value={formData.player1ShirtSize}
                           onChange={(e) => setFormData({ ...formData, player1ShirtSize: e.target.value })}
                           className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-amber-500"
                         >
+                          <option value="">Escolha</option>
                           {SHIRT_SIZES.map(s => <option key={s} value={s}>{s}</option>)}
                         </select>
                       </div>
@@ -1114,10 +1126,12 @@ export default function TeamsManager({
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-400 mb-0.5">Apelido no Futvôlei</label>
+                        <label className="block text-[11px] text-slate-400 mb-0.5">Apelido no Futvôlei *</label>
                         <input
                           type="text"
                           placeholder="Ex: Biel"
+                          required
+                          maxLength={40}
                           value={formData.player2Nickname}
                           onChange={(e) => setFormData({ ...formData, player2Nickname: e.target.value })}
                           className="w-full px-3 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-amber-500"
@@ -1127,9 +1141,10 @@ export default function TeamsManager({
 
                     <div className="grid grid-cols-3 gap-2">
                       <div>
-                        <label className="block text-[11px] text-slate-400 mb-0.5">WhatsApp / Fone</label>
+                        <label className="block text-[11px] text-slate-400 mb-0.5">WhatsApp / Fone *</label>
                         <input
-                          type="text"
+                          type="tel"
+                          required
                           placeholder="(11) 98765-4322"
                           value={formData.player2Phone}
                           onChange={(e) => setFormData({ ...formData, player2Phone: e.target.value })}
@@ -1147,12 +1162,14 @@ export default function TeamsManager({
                         />
                       </div>
                       <div>
-                        <label className="block text-[11px] text-slate-400 mb-0.5">Camisa</label>
+                        <label className="block text-[11px] text-slate-400 mb-0.5">Camisa *</label>
                         <select
+                          required
                           value={formData.player2ShirtSize}
                           onChange={(e) => setFormData({ ...formData, player2ShirtSize: e.target.value })}
                           className="w-full px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-amber-500"
                         >
+                          <option value="">Escolha</option>
                           {SHIRT_SIZES.map(s => <option key={s} value={s}>{s}</option>)}
                         </select>
                       </div>

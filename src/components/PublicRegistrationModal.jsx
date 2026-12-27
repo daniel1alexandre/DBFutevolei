@@ -14,7 +14,7 @@ import {
   ArrowRight,
   RefreshCw
 } from 'lucide-react';
-import { SHIRT_SIZES, getMaxTeams, getSecondCategoryFee } from '../types/tournament';
+import { SHIRT_SIZES, getAthleteFormError, getMaxTeams, getSecondCategoryFee } from '../types/tournament';
 
 function ShirtSizeField({ value, onChange }) {
   return (
@@ -48,8 +48,10 @@ export default function PublicRegistrationModal({
   const [selectedCatId, setSelectedCatId] = useState(defaultCategoryId || categories[0]?.id || '');
   const [teamName, setTeamName] = useState('');
   const [player1Name, setPlayer1Name] = useState('');
+  const [player1Nickname, setPlayer1Nickname] = useState('');
   const [player1Phone, setPlayer1Phone] = useState('');
   const [player2Name, setPlayer2Name] = useState('');
+  const [player2Nickname, setPlayer2Nickname] = useState('');
   const [player2Phone, setPlayer2Phone] = useState('');
   
   const [player1Size, setPlayer1Size] = useState('');
@@ -79,22 +81,11 @@ export default function PublicRegistrationModal({
       setErrorMessage('Por favor, informe o Nome da Dupla.');
       return;
     }
-    if (!player1Name.trim()) {
-      setErrorMessage('O Nome Completo do Atleta 1 é obrigatório para a inscrição.');
-      return;
-    }
-    const cleanPhone1 = player1Phone.replace(/\D/g, '');
-    if (!player1Phone.trim() || cleanPhone1.length < 8) {
-      setErrorMessage('O Telefone / WhatsApp do Atleta 1 é obrigatório (informe DDD + número).');
-      return;
-    }
-    if (!player2Name.trim()) {
-      setErrorMessage('O Nome Completo do Atleta 2 é obrigatório para a inscrição.');
-      return;
-    }
-    const cleanPhone2 = player2Phone.replace(/\D/g, '');
-    if (!player2Phone.trim() || cleanPhone2.length < 8) {
-      setErrorMessage('O Telefone / WhatsApp do Atleta 2 é obrigatório (informe DDD + número).');
+    const player1 = { name: player1Name, nickname: player1Nickname, phone: player1Phone, shirtSize: player1Size };
+    const player2 = { name: player2Name, nickname: player2Nickname, phone: player2Phone, shirtSize: player2Size };
+    const error = getAthleteFormError(player1, 1) || getAthleteFormError(player2, 2);
+    if (error) {
+      setErrorMessage(error);
       return;
     }
 
@@ -103,8 +94,8 @@ export default function PublicRegistrationModal({
       setSuccessData(await onRegister({
         categoryId: selectedCatId,
         displayName: teamName,
-        player1: { name: player1Name, phone: player1Phone, shirtSize: player1Size },
-        player2: { name: player2Name, phone: player2Phone, shirtSize: player2Size },
+        player1,
+        player2,
       }));
     } catch (err) {
       setErrorMessage(err.message);
@@ -124,8 +115,10 @@ export default function PublicRegistrationModal({
   const handleResetForAnother = () => {
     setTeamName('');
     setPlayer1Name('');
+    setPlayer1Nickname('');
     setPlayer1Phone('');
     setPlayer2Name('');
+    setPlayer2Nickname('');
     setPlayer2Phone('');
     setPlayer1Size('');
     setPlayer2Size('');
@@ -418,6 +411,21 @@ export default function PublicRegistrationModal({
 
                   <div>
                     <label className="block text-[11px] text-slate-300 mb-1 font-bold">
+                      Apelido <span className="text-rose-400 font-extrabold">* (Obrigatório)</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={40}
+                      placeholder="Ex: Canhotinha"
+                      value={player1Nickname}
+                      onChange={(e) => setPlayer1Nickname(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-slate-300 mb-1 font-bold">
                       Telefone / WhatsApp <span className="text-rose-400 font-extrabold">* (Obrigatório)</span>
                     </label>
                     <div className="relative">
@@ -458,6 +466,21 @@ export default function PublicRegistrationModal({
                       placeholder="Ex: Gabriel Santos"
                       value={player2Name}
                       onChange={(e) => setPlayer2Name(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] text-slate-300 mb-1 font-bold">
+                      Apelido <span className="text-rose-400 font-extrabold">* (Obrigatório)</span>
+                    </label>
+                    <input
+                      type="text"
+                      required
+                      maxLength={40}
+                      placeholder="Ex: Biel"
+                      value={player2Nickname}
+                      onChange={(e) => setPlayer2Nickname(e.target.value)}
                       className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
                     />
                   </div>

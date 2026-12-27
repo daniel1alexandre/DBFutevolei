@@ -455,6 +455,7 @@ function Panel({ user, tournaments, loadList }) {
         selectedCategoryId={activeCategoryId}
         setSelectedCategoryId={setSelectedCategoryId}
         onApplyDraw={applyDraw}
+        onGoToPayments={can(user, 'manageFinancial') ? () => setActiveTab('payments') : undefined}
       />
       <SettingsBackupModal
         isOpen={modal === 'settings'}

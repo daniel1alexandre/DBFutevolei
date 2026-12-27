@@ -1,19 +1,18 @@
 import React, { useState } from 'react';
-import { 
-  Trophy, 
-  X, 
-  PlusCircle, 
-  Trash2, 
-  RotateCcw, 
-  Calendar, 
-  MapPin, 
-  Users, 
-  Layers, 
-  GitBranch, 
-  CheckCircle2, 
-  AlertTriangle,
+import {
+  Trophy,
+  X,
+  PlusCircle,
+  Trash2,
+  RotateCcw,
+  Calendar,
+  MapPin,
+  Users,
+  Layers,
+  GitBranch,
+  CheckCircle2,
   Sparkles,
-  ExternalLink
+  ExternalLink,
 } from 'lucide-react';
 
 export default function TournamentManagerModal({
