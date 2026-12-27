@@ -26,6 +26,7 @@ import {
   X
 } from 'lucide-react';
 import { PAYMENT_STATUS, PAYMENT_METHODS, getAthletePayment, getAthleteOtherCategories, getEntryFee, getSecondCategoryFee, getTeamPaymentStatus, withAthleteStatus } from '../types/tournament';
+import { athleteKey, restorePayments, setAthletesPaid } from '../utils/payments';
 
 export default function PaymentControl({ 
   teams = [], 
@@ -238,6 +239,7 @@ export default function PaymentControl({
   };
 
   const updateAthletePayment = (teamId, playerNum, updates) => {
+    setUndo(null); // uma edição posterior não pode ser sobrescrita pelo Desfazer
     setTeams(teams.map(t => {
       if (t.id !== teamId) return t;
 
@@ -273,6 +275,53 @@ export default function PaymentControl({
         paymentDate: updates.date || t.paymentDate,
       };
     }));
+  };
+
+  // Marcar e desmarcar pagamentos: um atleta, a dupla ou todos os que estão na lista
+  const [undo, setUndo] = useState(null); // { label, previous }
+
+  const togglePaid = (keys, paid, label) => {
+    const { previous } = setAthletesPaid(teams, categories, keys, paid);
+    if (previous.size === 0) return;
+    setTeams(current => setAthletesPaid(current, categories, keys, paid).teams);
+    setUndo({ label, previous });
+  };
+
+  const listed = relevantTeams.flatMap(team => {
+    const cat = categories.find(c => c.id === team.categoryId);
+    return [1, 2]
+      .map(n => ({ key: athleteKey(team.id, n), payment: getAthletePayment(team, n, getEntryFee(cat)) }))
+      .filter(a => selectedStatusFilter === 'ALL' || a.payment.status === selectedStatusFilter);
+  });
+  const listedPending = listed.filter(a => a.payment.status === 'PENDING');
+  const listedPaid = listed.filter(a => a.payment.status === 'PAID_FULL');
+
+  const handleBulkPaid = (paid) => {
+    const targets = paid ? listedPending : listedPaid;
+    const people = targets.length === 1 ? '1 atleta' : `${targets.length} atletas`;
+    const total = targets.reduce((sum, a) => sum + (paid ? a.payment.fee : Number(a.payment.amount) || 0), 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 });
+    const scope = `Categoria: ${selectedCategoryFilter === 'ALL' ? 'todas' : categories.find(c => c.id === selectedCategoryFilter)?.name}${searchTerm ? ` • Busca: "${searchTerm}"` : ''}`;
+    const question = paid
+      ? `Marcar ${people} como pago?\n${scope}\nTotal: R$ ${total}\n\nIsentos não mudam.`
+      : `Desmarcar o pagamento de ${people}?\n${scope}\nTotal: R$ ${total}\n\nEles voltam para pendente, sem valor e data de pagamento.`;
+    if (!window.confirm(question)) return;
+    togglePaid(targets.map(a => a.key), paid, `${people}: pagamento ${paid ? 'marcado' : 'desmarcado'}`);
+  };
+
+  const paidCheckbox = (entries, label) => {
+    const charged = entries.filter(e => e.payment.status !== 'EXEMPT');
+    const paid = charged.length > 0 && charged.every(e => e.payment.status === 'PAID_FULL');
+    return (
+      <input
+        type="checkbox"
+        checked={paid}
+        disabled={isReadOnly || charged.length === 0}
+        onChange={() => togglePaid(charged.map(e => e.key), !paid, `${label}: pagamento ${paid ? 'desmarcado' : 'marcado'}`)}
+        aria-label={`${label} pagou`}
+        title={charged.length === 0 ? 'Isento: não há o que cobrar' : paid ? 'Desmarcar pagamento' : 'Marcar como pago'}
+        className="w-5 h-5 flex-shrink-0 accent-emerald-500 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+      />
+    );
   };
 
   const handleAthleteStatusChange = (teamId, playerNum, newStatus, entryFee) => {
@@ -853,7 +902,7 @@ export default function PaymentControl({
                   Controle de Inscrições por Atleta
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Gerencie o status de cada atleta: apenas <strong>Pago</strong>, <strong>Isento</strong> ou <strong>Pendente</strong>.
+                  Marque a caixa de quem pagou, por atleta ou por dupla. Use os filtros e os botões abaixo para marcar ou desmarcar vários de uma vez.
                 </p>
               </div>
 
@@ -893,6 +942,44 @@ export default function PaymentControl({
                 </select>
               </div>
             </div>
+
+            {/* Marcar / desmarcar todos os que estão na lista */}
+            {!isReadOnly && (
+              <div className="px-4 sm:px-5 py-3 border-b border-slate-800 flex flex-wrap items-center gap-2 text-xs">
+                <span className="text-slate-400 mr-auto">
+                  Na lista: <strong className="text-emerald-300">{listedPaid.length} {listedPaid.length === 1 ? 'pago' : 'pagos'}</strong> · <strong className="text-amber-300">{listedPending.length} {listedPending.length === 1 ? 'pendente' : 'pendentes'}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleBulkPaid(true)}
+                  disabled={listedPending.length === 0}
+                  className="px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 font-bold disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  Marcar todos como pagos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleBulkPaid(false)}
+                  disabled={listedPaid.length === 0}
+                  className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  Desmarcar todos
+                </button>
+              </div>
+            )}
+            {undo && (
+              <div role="status" className="px-4 sm:px-5 py-2.5 border-b border-slate-800 bg-slate-950/60 flex items-center gap-3 text-xs text-slate-200">
+                <span className="mr-auto">{undo.label}.</span>
+                <button
+                  type="button"
+                  onClick={() => { setTeams(current => restorePayments(current, categories, undo.previous)); setUndo(null); }}
+                  className="font-bold text-amber-300 underline"
+                >
+                  Desfazer
+                </button>
+                <button type="button" onClick={() => setUndo(null)} aria-label="Fechar aviso" className="text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
+              </div>
+            )}
 
             {/* Table Content */}
             <div className="overflow-x-auto">
@@ -944,6 +1031,7 @@ export default function PaymentControl({
                             <td colSpan="7" className="py-2.5 px-4 text-slate-300">
                               <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-2 flex-wrap">
+                                  {paidCheckbox([{ key: athleteKey(team.id, 1), payment: p1Payment }, { key: athleteKey(team.id, 2), payment: p2Payment }], `Dupla ${team.displayName}`)}
                                   <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: cat?.color || '#F59E0B' }} />
                                   <span className={`text-xs sm:text-sm font-display ${isTeamHighlighted ? 'text-amber-200 font-extrabold' : 'text-white'}`}>
                                     {team.displayName}
@@ -976,7 +1064,8 @@ export default function PaymentControl({
                           >
                             <td className="py-3 px-4">
                               <div className="flex items-center gap-2.5 pl-3">
-                                <div className={`w-7 h-7 rounded-lg flex items-center justify-center font-bold text-[11px] transition-colors ${
+                                {paidCheckbox([{ key: athleteKey(team.id, 1), payment: p1Payment }], team.player1?.name || 'Atleta 1')}
+                                <div className={`w-7 h-7 flex-shrink-0 rounded-lg flex items-center justify-center font-bold text-[11px] transition-colors ${
                                   isP1Highlighted
                                     ? 'bg-amber-400 text-slate-950 font-black shadow-glow-amber'
                                     : 'bg-slate-800 text-amber-400'
@@ -1175,7 +1264,8 @@ export default function PaymentControl({
                           >
                             <td className="py-3 px-4">
                               <div className="flex items-center gap-2.5 pl-3">
-                                <div className={`w-7 h-7 rounded-lg flex items-center justify-center font-bold text-[11px] transition-colors ${
+                                {paidCheckbox([{ key: athleteKey(team.id, 2), payment: p2Payment }], team.player2?.name || 'Atleta 2')}
+                                <div className={`w-7 h-7 flex-shrink-0 rounded-lg flex items-center justify-center font-bold text-[11px] transition-colors ${
                                   isP2Highlighted
                                     ? 'bg-amber-400 text-slate-950 font-black shadow-glow-amber'
                                     : 'bg-slate-800 text-amber-400'
