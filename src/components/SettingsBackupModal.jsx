@@ -4,14 +4,12 @@ import {
   X,
   Download,
   Upload,
-  RotateCcw,
   Trash2,
   Plus,
   Edit2,
   Check,
   MapPin,
 } from 'lucide-react';
-import { exportTournamentJSON, resetToDemoData, clearAllData } from '../utils/storage';
 import { DEFAULT_COURTS } from '../types/tournament';
 
 export default function SettingsBackupModal({
@@ -20,12 +18,10 @@ export default function SettingsBackupModal({
   eventInfo,
   setEventInfo,
   categories,
-  setCategories,
   teams,
-  setTeams,
   brackets,
-  setBrackets,
-  setSelectedCategoryId,
+  onImport,
+  canImport = false,
 }) {
   const fileInputRef = useRef(null);
 
@@ -74,59 +70,31 @@ export default function SettingsBackupModal({
 
   const handleSaveInfo = (e) => {
     e.preventDefault();
-    alert('Configurações do evento atualizadas!');
     onClose();
   };
 
   const handleExport = () => {
-    exportTournamentJSON({ eventInfo, categories, teams, brackets, exportedAt: new Date().toISOString() });
+    const backup = JSON.stringify({ eventInfo, categories, teams, brackets, exportedAt: new Date().toISOString() }, null, 2);
+    const url = URL.createObjectURL(new Blob([backup], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = `futevolei_${new Date().toISOString().slice(0, 10)}.json`;
+    link.click();
+    URL.revokeObjectURL(url);
   };
 
-  const handleImportFile = (e) => {
+  const handleImportFile = async (e) => {
     const file = e.target.files?.[0];
+    e.target.value = '';
     if (!file) return;
-    const reader = new FileReader();
-    reader.onload = (ev) => {
-      try {
-        const imported = JSON.parse(ev.target.result);
-        if (imported.eventInfo) setEventInfo(imported.eventInfo);
-        if (imported.categories) {
-          setCategories(imported.categories);
-          setSelectedCategoryId(imported.categories[0]?.id || '');
-        }
-        if (imported.teams) setTeams(imported.teams);
-        if (imported.brackets) setBrackets(imported.brackets);
-        alert('Backup restaurado com sucesso!');
-        onClose();
-      } catch {
-        alert('Erro ao importar arquivo JSON: formato inválido.');
-      }
-    };
-    reader.readAsText(file);
-  };
-
-  const handleResetDemo = () => {
-    if (window.confirm('Restaurar dados de demonstração?')) {
-      const demo = resetToDemoData();
-      setEventInfo(demo.eventInfo);
-      setCategories(demo.categories);
-      setTeams(demo.teams);
-      setBrackets({});
-      setSelectedCategoryId(demo.categories[0]?.id || '');
-      onClose();
+    let backup;
+    try {
+      backup = JSON.parse(await file.text());
+    } catch {
+      alert('Este arquivo não é um backup válido.');
+      return;
     }
-  };
-
-  const handleClearAll = () => {
-    if (window.confirm('ATENÇÃO: Apagar TODOS os dados? Esta ação é irreversível.')) {
-      const empty = clearAllData();
-      setEventInfo(empty.eventInfo);
-      setCategories(empty.categories);
-      setTeams([]);
-      setBrackets({});
-      setSelectedCategoryId(empty.categories[0]?.id || '');
-      onClose();
-    }
+    onImport(backup);
   };
 
   return (
@@ -149,6 +117,7 @@ export default function SettingsBackupModal({
         </div>
 
         {/* ── Event Details ── */}
+        {eventInfo && (<>
         <form onSubmit={handleSaveInfo} className="space-y-4">
           <div>
             <label className="block text-xs font-semibold text-slate-300 mb-1">Nome Oficial do Torneio *</label>
@@ -312,6 +281,8 @@ export default function SettingsBackupModal({
           </div>
         </div>
 
+        </>)}
+
         {/* ── Backup & Recovery ── */}
         <div className="pt-4 border-t border-slate-800 space-y-3">
           <label className="block text-xs font-bold uppercase tracking-wider text-slate-400">
@@ -322,6 +293,7 @@ export default function SettingsBackupModal({
             <button
               type="button"
               onClick={handleExport}
+              disabled={!eventInfo}
               className="flex items-center justify-center gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-emerald-500/50 text-slate-200 text-xs font-semibold transition-all hover:text-emerald-400"
             >
               <Download className="w-4 h-4 text-emerald-400" />
@@ -331,6 +303,8 @@ export default function SettingsBackupModal({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
+              disabled={!canImport}
+              title="Cria um torneio novo a partir do arquivo, sem mexer nos outros"
               className="flex items-center justify-center gap-2 p-3 rounded-xl bg-slate-950 border border-slate-800 hover:border-cyan-500/50 text-slate-200 text-xs font-semibold transition-all hover:text-cyan-400"
             >
               <Upload className="w-4 h-4 text-cyan-400" />
@@ -339,24 +313,7 @@ export default function SettingsBackupModal({
             <input type="file" ref={fileInputRef} accept=".json" onChange={handleImportFile} className="hidden" />
           </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={handleResetDemo}
-              className="flex items-center justify-center gap-2 p-2.5 rounded-xl bg-slate-950 border border-slate-800 hover:bg-slate-800 text-amber-400 text-xs font-semibold"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              Restaurar Demonstração
-            </button>
-            <button
-              type="button"
-              onClick={handleClearAll}
-              className="flex items-center justify-center gap-2 p-2.5 rounded-xl bg-rose-950/20 border border-rose-900/40 hover:bg-rose-900/40 text-rose-400 text-xs font-semibold"
-            >
-              <Trash2 className="w-3.5 h-3.5" />
-              Limpar Todos os Dados
-            </button>
-          </div>
+          <p className="text-[11px] text-slate-500">O backup restaurado vira um torneio novo; os torneios atuais não são alterados.</p>
         </div>
 
       </div>

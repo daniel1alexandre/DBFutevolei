@@ -25,7 +25,8 @@ import {
   ShieldCheck,
   X
 } from 'lucide-react';
-import { PAYMENT_STATUS, PAYMENT_METHODS, getAthletePayment, getAthleteOtherCategories } from '../types/tournament';
+import { PAYMENT_STATUS, PAYMENT_METHODS, getAthletePayment, getAthleteOtherCategories, getEntryFee, getSecondCategoryFee, getTeamPaymentStatus, withAthleteStatus } from '../types/tournament';
+import { athleteKey, restorePayments, setAthletesPaid } from '../utils/payments';
 
 export default function PaymentControl({ 
   teams = [], 
@@ -145,7 +146,7 @@ export default function PaymentControl({
     if (p1.status === 'EXEMPT') {
       // Isentos são somados separadamente para controle e não entram no geral financeiro
       totalExemptAthletes++;
-      totalExemptValue += p1.fee;
+      totalExemptValue += p1.baseFee;
     } else if (p1.status === 'PAID_FULL') {
       totalPaidAthletes++;
       const paid = (p1.amount !== undefined && p1.amount !== null && !isNaN(p1.amount)) ? Number(p1.amount) : p1.fee;
@@ -164,7 +165,7 @@ export default function PaymentControl({
     if (p2.status === 'EXEMPT') {
       // Isentos são somados separadamente para controle e não entram no geral financeiro
       totalExemptAthletes++;
-      totalExemptValue += p2.fee;
+      totalExemptValue += p2.baseFee;
     } else if (p2.status === 'PAID_FULL') {
       totalPaidAthletes++;
       const paid = (p2.amount !== undefined && p2.amount !== null && !isNaN(p2.amount)) ? Number(p2.amount) : p2.fee;
@@ -238,34 +239,26 @@ export default function PaymentControl({
   };
 
   const updateAthletePayment = (teamId, playerNum, updates) => {
+    setUndo(null); // uma edição posterior não pode ser sobrescrita pelo Desfazer
     setTeams(teams.map(t => {
       if (t.id !== teamId) return t;
 
       const cat = categories.find(c => c.id === t.categoryId);
       const entryFee = cat ? cat.entryFee : 70;
 
-      const currentP1 = getAthletePayment(t, 1, entryFee);
-      const currentP2 = getAthletePayment(t, 2, entryFee);
+      // Grava o valor da inscrição mesmo de quem está isento
+      const stored = n => {
+        const { baseFee, ...payment } = getAthletePayment(t, n, entryFee);
+        return { ...payment, fee: baseFee };
+      };
+      const currentP1 = stored(1);
+      const currentP2 = stored(2);
 
       const updatedP1 = playerNum === 1 ? { ...currentP1, ...updates } : currentP1;
       const updatedP2 = playerNum === 2 ? { ...currentP2, ...updates } : currentP2;
 
       const newTotalPaid = Number(updatedP1.amount || 0) + Number(updatedP2.amount || 0);
-
-      // Only 3 allowed statuses: PAID_FULL, EXEMPT, or PENDING
-      let newTeamStatus = 'PENDING';
-      if (updatedP1.status === 'PAID_FULL' && updatedP2.status === 'PAID_FULL') {
-        newTeamStatus = 'PAID_FULL';
-      } else if (updatedP1.status === 'EXEMPT' && updatedP2.status === 'EXEMPT') {
-        newTeamStatus = 'EXEMPT';
-      } else if (
-        (updatedP1.status === 'PAID_FULL' && updatedP2.status === 'EXEMPT') ||
-        (updatedP1.status === 'EXEMPT' && updatedP2.status === 'PAID_FULL')
-      ) {
-        newTeamStatus = 'PAID_FULL';
-      } else {
-        newTeamStatus = 'PENDING';
-      }
+      const newTeamStatus = getTeamPaymentStatus(updatedP1.status, updatedP2.status);
 
       return {
         ...t,
@@ -284,26 +277,57 @@ export default function PaymentControl({
     }));
   };
 
+  // Marcar e desmarcar pagamentos: um atleta, a dupla ou todos os que estão na lista
+  const [undo, setUndo] = useState(null); // { label, previous }
+
+  const togglePaid = (keys, paid, label) => {
+    const { previous } = setAthletesPaid(teams, categories, keys, paid);
+    if (previous.size === 0) return;
+    setTeams(current => setAthletesPaid(current, categories, keys, paid).teams);
+    setUndo({ label, previous });
+  };
+
+  const listed = relevantTeams.flatMap(team => {
+    const cat = categories.find(c => c.id === team.categoryId);
+    return [1, 2]
+      .map(n => ({ key: athleteKey(team.id, n), payment: getAthletePayment(team, n, getEntryFee(cat)) }))
+      .filter(a => selectedStatusFilter === 'ALL' || a.payment.status === selectedStatusFilter);
+  });
+  const listedPending = listed.filter(a => a.payment.status === 'PENDING');
+  const listedPaid = listed.filter(a => a.payment.status === 'PAID_FULL');
+
+  const handleBulkPaid = (paid) => {
+    const targets = paid ? listedPending : listedPaid;
+    const people = targets.length === 1 ? '1 atleta' : `${targets.length} atletas`;
+    const total = targets.reduce((sum, a) => sum + (paid ? a.payment.fee : Number(a.payment.amount) || 0), 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 });
+    const scope = `Categoria: ${selectedCategoryFilter === 'ALL' ? 'todas' : categories.find(c => c.id === selectedCategoryFilter)?.name}${searchTerm ? ` • Busca: "${searchTerm}"` : ''}`;
+    const question = paid
+      ? `Marcar ${people} como pago?\n${scope}\nTotal: R$ ${total}\n\nIsentos não mudam.`
+      : `Desmarcar o pagamento de ${people}?\n${scope}\nTotal: R$ ${total}\n\nEles voltam para pendente, sem valor e data de pagamento.`;
+    if (!window.confirm(question)) return;
+    togglePaid(targets.map(a => a.key), paid, `${people}: pagamento ${paid ? 'marcado' : 'desmarcado'}`);
+  };
+
+  const paidCheckbox = (entries, label) => {
+    const charged = entries.filter(e => e.payment.status !== 'EXEMPT');
+    const paid = charged.length > 0 && charged.every(e => e.payment.status === 'PAID_FULL');
+    return (
+      <input
+        type="checkbox"
+        checked={paid}
+        disabled={isReadOnly || charged.length === 0}
+        onChange={() => togglePaid(charged.map(e => e.key), !paid, `${label}: pagamento ${paid ? 'desmarcado' : 'marcado'}`)}
+        aria-label={`${label} pagou`}
+        title={charged.length === 0 ? 'Isento: não há o que cobrar' : paid ? 'Desmarcar pagamento' : 'Marcar como pago'}
+        className="w-5 h-5 flex-shrink-0 accent-emerald-500 cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+      />
+    );
+  };
+
   const handleAthleteStatusChange = (teamId, playerNum, newStatus, entryFee) => {
     const targetTeam = teams.find(t => t.id === teamId);
-    const currentPay = targetTeam ? getAthletePayment(targetTeam, playerNum, entryFee) : null;
-    const athleteFee = currentPay?.fee !== undefined ? currentPay.fee : Number(entryFee || 70);
-    const currentAmount = currentPay ? (Number(currentPay.amount) || 0) : 0;
-
-    let amount = currentAmount;
-    if (newStatus === 'PAID_FULL') {
-      amount = currentAmount > 0 ? currentAmount : athleteFee;
-    } else if (newStatus === 'EXEMPT') {
-      amount = 0;
-    } else if (newStatus === 'PENDING') {
-      amount = 0;
-    }
-
-    updateAthletePayment(teamId, playerNum, {
-      status: newStatus,
-      amount,
-      date: newStatus === 'PAID_FULL' ? (currentPay?.date || new Date().toISOString().slice(0, 10)) : null,
-    });
+    if (!targetTeam) return;
+    updateAthletePayment(teamId, playerNum, withAthleteStatus(getAthletePayment(targetTeam, playerNum, entryFee), newStatus));
   };
 
   const handleOpenFeeModal = (team, playerNum) => {
@@ -317,10 +341,10 @@ export default function PaymentControl({
       teamId: team.id,
       playerNum,
       athleteName: athlete?.name || `Atleta ${playerNum}`,
-      currentFee: currentPay.fee,
+      currentFee: currentPay.baseFee,
       cat,
       otherCats,
-      newFee: currentPay.fee,
+      newFee: currentPay.baseFee,
       isPaid: currentPay.status === 'PAID_FULL',
       syncPaidAmount: currentPay.status === 'PAID_FULL',
     });
@@ -334,7 +358,7 @@ export default function PaymentControl({
 
     const updates = {
       fee: parsedFee,
-      isSecondCategory: feeModalData.otherCats.length > 0 || Boolean(feeModalData.cat?.secondCategoryFee),
+      isSecondCategory: feeModalData.otherCats.length > 0,
     };
 
     if (feeModalData.syncPaidAmount) {
@@ -878,7 +902,7 @@ export default function PaymentControl({
                   Controle de Inscrições por Atleta
                 </h3>
                 <p className="text-xs text-slate-400 mt-0.5">
-                  Gerencie o status de cada atleta: apenas <strong>Pago</strong>, <strong>Isento</strong> ou <strong>Pendente</strong>.
+                  Marque a caixa de quem pagou, por atleta ou por dupla. Use os filtros e os botões abaixo para marcar ou desmarcar vários de uma vez.
                 </p>
               </div>
 
@@ -918,6 +942,44 @@ export default function PaymentControl({
                 </select>
               </div>
             </div>
+
+            {/* Marcar / desmarcar todos os que estão na lista */}
+            {!isReadOnly && (
+              <div className="px-4 sm:px-5 py-3 border-b border-slate-800 flex flex-wrap items-center gap-2 text-xs">
+                <span className="text-slate-400 mr-auto">
+                  Na lista: <strong className="text-emerald-300">{listedPaid.length} {listedPaid.length === 1 ? 'pago' : 'pagos'}</strong> · <strong className="text-amber-300">{listedPending.length} {listedPending.length === 1 ? 'pendente' : 'pendentes'}</strong>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleBulkPaid(true)}
+                  disabled={listedPending.length === 0}
+                  className="px-3 py-2 rounded-xl bg-emerald-500/20 hover:bg-emerald-500/30 border border-emerald-500/40 text-emerald-200 font-bold disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  Marcar todos como pagos
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleBulkPaid(false)}
+                  disabled={listedPaid.length === 0}
+                  className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 font-bold disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  Desmarcar todos
+                </button>
+              </div>
+            )}
+            {undo && (
+              <div role="status" className="px-4 sm:px-5 py-2.5 border-b border-slate-800 bg-slate-950/60 flex items-center gap-3 text-xs text-slate-200">
+                <span className="mr-auto">{undo.label}.</span>
+                <button
+                  type="button"
+                  onClick={() => { setTeams(current => restorePayments(current, categories, undo.previous)); setUndo(null); }}
+                  className="font-bold text-amber-300 underline"
+                >
+                  Desfazer
+                </button>
+                <button type="button" onClick={() => setUndo(null)} aria-label="Fechar aviso" className="text-slate-400 hover:text-white"><X className="w-4 h-4" /></button>
+              </div>
+            )}
 
             {/* Table Content */}
             <div className="overflow-x-auto">
@@ -969,6 +1031,7 @@ export default function PaymentControl({
                             <td colSpan="7" className="py-2.5 px-4 text-slate-300">
                               <div className="flex items-center justify-between">
                                 <div className="flex items-center gap-2 flex-wrap">
+                                  {paidCheckbox([{ key: athleteKey(team.id, 1), payment: p1Payment }, { key: athleteKey(team.id, 2), payment: p2Payment }], `Dupla ${team.displayName}`)}
                                   <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: cat?.color || '#F59E0B' }} />
                                   <span className={`text-xs sm:text-sm font-display ${isTeamHighlighted ? 'text-amber-200 font-extrabold' : 'text-white'}`}>
                                     {team.displayName}
@@ -1001,7 +1064,8 @@ export default function PaymentControl({
                           >
                             <td className="py-3 px-4">
                               <div className="flex items-center gap-2.5 pl-3">
-                                <div className={`w-7 h-7 rounded-lg flex items-center justify-center font-bold text-[11px] transition-colors ${
+                                {paidCheckbox([{ key: athleteKey(team.id, 1), payment: p1Payment }], team.player1?.name || 'Atleta 1')}
+                                <div className={`w-7 h-7 flex-shrink-0 rounded-lg flex items-center justify-center font-bold text-[11px] transition-colors ${
                                   isP1Highlighted
                                     ? 'bg-amber-400 text-slate-950 font-black shadow-glow-amber'
                                     : 'bg-slate-800 text-amber-400'
@@ -1050,23 +1114,23 @@ export default function PaymentControl({
                                   </button>
                                 )}
                               </div>
-                              {!isReadOnly && (p1OtherCats.length > 0 || cat?.secondCategoryFee) && (
+                              {!isReadOnly && entryFee > 0 && (p1OtherCats.length > 0 || getSecondCategoryFee(cat) !== null) && (
                                 <div className="mt-1">
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      const targetFee = cat?.secondCategoryFee || Math.round(entryFee * 0.7);
+                                      const targetFee = getSecondCategoryFee(cat) ?? Math.round(entryFee * 0.7);
                                       updateAthletePayment(team.id, 1, {
                                         fee: targetFee,
                                         isSecondCategory: true,
                                         ...(p1Payment.status === 'PAID_FULL' ? { amount: targetFee } : {})
                                       });
                                     }}
-                                    title={`Definir valor de 2ª categoria: R$ ${cat?.secondCategoryFee || Math.round(entryFee * 0.7)}`}
+                                    title={`Definir valor de 2ª categoria: R$ ${getSecondCategoryFee(cat) ?? Math.round(entryFee * 0.7)}`}
                                     className="text-[10px] font-bold text-purple-300 hover:text-purple-200 bg-purple-950/60 hover:bg-purple-900/60 border border-purple-500/30 px-1.5 py-0.5 rounded transition-all inline-flex items-center gap-1 cursor-pointer"
                                   >
                                     <Sparkles className="w-2.5 h-2.5 text-purple-400" />
-                                    2ª Cat: R$ {cat?.secondCategoryFee || Math.round(entryFee * 0.7)}
+                                    2ª Cat: R$ {getSecondCategoryFee(cat) ?? Math.round(entryFee * 0.7)}
                                   </button>
                                 </div>
                               )}
@@ -1200,7 +1264,8 @@ export default function PaymentControl({
                           >
                             <td className="py-3 px-4">
                               <div className="flex items-center gap-2.5 pl-3">
-                                <div className={`w-7 h-7 rounded-lg flex items-center justify-center font-bold text-[11px] transition-colors ${
+                                {paidCheckbox([{ key: athleteKey(team.id, 2), payment: p2Payment }], team.player2?.name || 'Atleta 2')}
+                                <div className={`w-7 h-7 flex-shrink-0 rounded-lg flex items-center justify-center font-bold text-[11px] transition-colors ${
                                   isP2Highlighted
                                     ? 'bg-amber-400 text-slate-950 font-black shadow-glow-amber'
                                     : 'bg-slate-800 text-amber-400'
@@ -1249,23 +1314,23 @@ export default function PaymentControl({
                                   </button>
                                 )}
                               </div>
-                              {!isReadOnly && (p2OtherCats.length > 0 || cat?.secondCategoryFee) && (
+                              {!isReadOnly && entryFee > 0 && (p2OtherCats.length > 0 || getSecondCategoryFee(cat) !== null) && (
                                 <div className="mt-1">
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      const targetFee = cat?.secondCategoryFee || Math.round(entryFee * 0.7);
+                                      const targetFee = getSecondCategoryFee(cat) ?? Math.round(entryFee * 0.7);
                                       updateAthletePayment(team.id, 2, {
                                         fee: targetFee,
                                         isSecondCategory: true,
                                         ...(p2Payment.status === 'PAID_FULL' ? { amount: targetFee } : {})
                                       });
                                     }}
-                                    title={`Definir valor de 2ª categoria: R$ ${cat?.secondCategoryFee || Math.round(entryFee * 0.7)}`}
+                                    title={`Definir valor de 2ª categoria: R$ ${getSecondCategoryFee(cat) ?? Math.round(entryFee * 0.7)}`}
                                     className="text-[10px] font-bold text-purple-300 hover:text-purple-200 bg-purple-950/60 hover:bg-purple-900/60 border border-purple-500/30 px-1.5 py-0.5 rounded transition-all inline-flex items-center gap-1 cursor-pointer"
                                   >
                                     <Sparkles className="w-2.5 h-2.5 text-purple-400" />
-                                    2ª Cat: R$ {cat?.secondCategoryFee || Math.round(entryFee * 0.7)}
+                                    2ª Cat: R$ {getSecondCategoryFee(cat) ?? Math.round(entryFee * 0.7)}
                                   </button>
                                 </div>
                               )}
@@ -2167,7 +2232,7 @@ export default function PaymentControl({
                   <input
                     type="number"
                     min="0"
-                    step="5"
+                    step="any"
                     required
                     autoFocus
                     value={feeModalData.newFee}
@@ -2183,19 +2248,19 @@ export default function PaymentControl({
                 <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
-                    onClick={() => setFeeModalData({ ...feeModalData, newFee: feeModalData.cat?.entryFee || 70 })}
+                    onClick={() => setFeeModalData({ ...feeModalData, newFee: getEntryFee(feeModalData.cat) })}
                     className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 cursor-pointer"
                   >
-                    Padrão (R$ {feeModalData.cat?.entryFee || 70})
+                    Padrão (R$ {getEntryFee(feeModalData.cat)})
                   </button>
-                  {feeModalData.cat?.secondCategoryFee && (
+                  {getSecondCategoryFee(feeModalData.cat) !== null && (
                     <button
                       type="button"
-                      onClick={() => setFeeModalData({ ...feeModalData, newFee: feeModalData.cat.secondCategoryFee })}
+                      onClick={() => setFeeModalData({ ...feeModalData, newFee: getSecondCategoryFee(feeModalData.cat) })}
                       className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-purple-900/40 hover:bg-purple-900/70 text-purple-300 border border-purple-500/40 flex items-center gap-1 cursor-pointer"
                     >
                       <Sparkles className="w-3 h-3 text-purple-400" />
-                      2ª Categoria (R$ {feeModalData.cat.secondCategoryFee})
+                      2ª Categoria (R$ {getSecondCategoryFee(feeModalData.cat)})
                     </button>
                   )}
                   <button

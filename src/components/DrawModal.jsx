@@ -2,7 +2,6 @@ import React, { useState } from 'react';
 import { Shuffle, Sparkles, Trophy, Play, CheckCircle2, RefreshCw, AlertTriangle, ArrowRight, Lock, CreditCard } from 'lucide-react';
 import confetti from 'canvas-confetti';
 import { performSeededDraw, performRandomDraw, prepareDrawAnimationSteps } from '../utils/drawEngine';
-import { generateDoubleEliminationBracket } from '../utils/doubleEliminationEngine';
 import { getAthletePayment } from '../types/tournament';
 
 export default function DrawModal({ 
@@ -12,8 +11,7 @@ export default function DrawModal({
   categories = [], 
   selectedCategoryId, 
   setSelectedCategoryId,
-  setBrackets,
-  setActiveTab 
+  onApplyDraw
 }) {
   const [drawMode, setDrawMode] = useState('SEEDED'); // 'SEEDED' or 'RANDOM'
   const [isDrawing, setIsDrawing] = useState(false);
@@ -131,22 +129,7 @@ export default function DrawModal({
   const handleApplyBracket = () => {
     if (!drawnList || drawnList.length === 0 || !activeCategory) return;
 
-    try {
-      const newBracket = generateDoubleEliminationBracket(drawnList, activeCategory);
-      setBrackets(prev => ({
-        ...prev,
-        [activeCatId]: newBracket,
-      }));
-      if (setSelectedCategoryId) {
-        setSelectedCategoryId(activeCatId);
-      }
-      onClose();
-      if (setActiveTab) {
-        setActiveTab('bracket');
-      }
-    } catch (err) {
-      alert('Erro ao gerar chave: ' + err.message);
-    }
+    onApplyDraw(activeCatId, drawnList.map(t => t.id));
   };
 
   return (

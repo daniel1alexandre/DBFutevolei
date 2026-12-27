@@ -21,71 +21,164 @@ export const MATCH_STATUS = {
 
 export const DEFAULT_CATEGORIES = [
   {
-    id: 'cat-iniciante',
-    name: 'Iniciante',
-    shortName: 'INI',
-    description: 'Atletas que começaram recentemente no futvôlei',
-    entryFee: 60, // Valor por atleta (R$ 120 por dupla)
+    id: 'cat-iniciante-masculina',
+    name: 'Iniciante Masculina',
+    shortName: 'INI-M',
+    description: 'Duplas masculinas de nível iniciante',
+    entryFee: 60, // Valor por atleta
     secondCategoryFee: 40, // Valor com desconto para 2ª categoria
     maxTeams: 16,
     pointsToWin: 18,
-    setsToWin: 1, // 1 set to 18
-    twoPointDifference: true,
-    color: '#06B6D4',
-  },
-  {
-    id: 'cat-c',
-    name: 'Categoria C (Bronze)',
-    shortName: 'CAT-C',
-    description: 'Jogadores intermediários nível bronze',
-    entryFee: 70, // Valor por atleta (R$ 140 por dupla)
-    secondCategoryFee: 50,
-    maxTeams: 16,
-    pointsToWin: 18,
     setsToWin: 1,
     twoPointDifference: true,
-    color: '#F59E0B',
+    color: '#3B82F6',
   },
   {
-    id: 'cat-b',
-    name: 'Categoria B (Prata)',
-    shortName: 'CAT-B',
-    description: 'Nível avançado prata com experiência em torneios',
-    entryFee: 80, // Valor por atleta (R$ 160 por dupla)
-    secondCategoryFee: 60,
+    id: 'cat-iniciante-feminina',
+    name: 'Iniciante Feminina',
+    shortName: 'INI-F',
+    description: 'Duplas femininas de nível iniciante',
+    entryFee: 60, // Valor por atleta
+    secondCategoryFee: 40, // Valor com desconto para 2ª categoria
     maxTeams: 16,
     pointsToWin: 18,
-    setsToWin: 1,
-    twoPointDifference: true,
-    color: '#10B981',
-  },
-  {
-    id: 'cat-a',
-    name: 'Categoria A / Open (Ouro)',
-    shortName: 'OPEN',
-    description: 'Categoria principal com os melhores atletas',
-    entryFee: 100, // Valor por atleta (R$ 200 por dupla)
-    secondCategoryFee: 70,
-    maxTeams: 16,
-    pointsToWin: 21,
     setsToWin: 1,
     twoPointDifference: true,
     color: '#EC4899',
   },
   {
-    id: 'cat-misto',
-    name: 'Misto (Masc + Fem)',
-    shortName: 'MISTO',
-    description: 'Duplas formadas por um atleta masculino e uma feminina',
-    entryFee: 70, // Valor por atleta (R$ 140 por dupla)
-    secondCategoryFee: 50,
+    id: 'cat-iniciante-mista',
+    name: 'Iniciante Mista',
+    shortName: 'INI-MX',
+    description: 'Duplas mistas de nível iniciante',
+    entryFee: 60, // Valor por atleta
+    secondCategoryFee: 40, // Valor com desconto para 2ª categoria
     maxTeams: 16,
     pointsToWin: 18,
     setsToWin: 1,
     twoPointDifference: true,
     color: '#8B5CF6',
   },
+  {
+    id: 'cat-estreante-masculina',
+    name: 'Estreante Masculina',
+    shortName: 'EST-M',
+    description: 'Duplas masculinas de nível estreante',
+    entryFee: 60, // Valor por atleta
+    secondCategoryFee: 40, // Valor com desconto para 2ª categoria
+    maxTeams: 16,
+    pointsToWin: 18,
+    setsToWin: 1,
+    twoPointDifference: true,
+    color: '#06B6D4',
+  },
+  {
+    id: 'cat-estreante-feminina',
+    name: 'Estreante Feminina',
+    shortName: 'EST-F',
+    description: 'Duplas femininas de nível estreante',
+    entryFee: 60, // Valor por atleta
+    secondCategoryFee: 40, // Valor com desconto para 2ª categoria
+    maxTeams: 16,
+    pointsToWin: 18,
+    setsToWin: 1,
+    twoPointDifference: true,
+    color: '#E11D48',
+  },
+  {
+    id: 'cat-estreante-mista',
+    name: 'Estreante Mista',
+    shortName: 'EST-MX',
+    description: 'Duplas mistas de nível estreante',
+    entryFee: 60, // Valor por atleta
+    secondCategoryFee: 40, // Valor com desconto para 2ª categoria
+    maxTeams: 16,
+    pointsToWin: 18,
+    setsToWin: 1,
+    twoPointDifference: true,
+    color: '#6366F1',
+  },
+  {
+    id: 'cat-bronze',
+    name: 'Bronze',
+    shortName: 'BRONZE',
+    description: 'Duplas de nível bronze',
+    entryFee: 70, // Valor por atleta
+    secondCategoryFee: 50, // Valor com desconto para 2ª categoria
+    maxTeams: 16,
+    pointsToWin: 18,
+    setsToWin: 1,
+    twoPointDifference: true,
+    color: '#D97706',
+  },
+  {
+    id: 'cat-kids',
+    name: 'Kids',
+    shortName: 'KIDS',
+    description: 'Categoria infantil',
+    entryFee: 60, // Valor por atleta
+    secondCategoryFee: 40, // Valor com desconto para 2ª categoria
+    maxTeams: 16,
+    pointsToWin: 18,
+    setsToWin: 1,
+    twoPointDifference: true,
+    color: '#22C55E',
+  },
 ];
+
+// Categorias padrão que ainda não existem no torneio (compara por id e por nome)
+export function getMissingDefaultCategories(categories = []) {
+  const ids = new Set(categories.map(c => c.id));
+  const names = new Set(categories.map(c => (c.name || '').trim().toLowerCase()));
+  return DEFAULT_CATEGORIES
+    .filter(c => !ids.has(c.id) && !names.has(c.name.toLowerCase()))
+    .map(c => ({ ...c }));
+}
+
+export const UNLIMITED_TEAMS = 999;
+
+// Limite de duplas da categoria; null = sem limite
+export function getMaxTeams(category) {
+  const max = Number(category?.maxTeams) || 16;
+  return max >= UNLIMITED_TEAMS ? null : max;
+}
+
+/**
+ * Leva o novo valor da categoria a quem ainda não pagou.
+ * Não mexe em quem já pagou, em isenções nem em valores combinados à parte.
+ * Se a categoria era gratuita, os isentos por isso passam a pendentes (e vice-versa).
+ */
+export function repriceCategory(teams, before, after) {
+  const oldEntry = getEntryFee(before);
+  const oldSecond = getSecondCategoryFee(before);
+  const newEntry = getEntryFee(after);
+  const newSecond = getSecondCategoryFee(after);
+  let count = 0;
+
+  const reprice = player => {
+    const payment = player?.payment;
+    if (!payment || payment.fee === undefined || payment.fee === null || Number(payment.amount) > 0) return player;
+    const wasFree = oldEntry === 0 && payment.status === 'EXEMPT';
+    if ((payment.status || 'PENDING') !== 'PENDING' && !wasFree) return player;
+    const fee = Number(payment.fee);
+    const isSecond = Boolean(payment.isSecondCategory) || (oldSecond !== null && fee === oldSecond && fee !== oldEntry);
+    if (fee !== (isSecond ? oldSecond ?? oldEntry : oldEntry)) return player;
+    const newFee = isSecond ? newSecond ?? newEntry : newEntry;
+    if (newFee === fee) return player;
+    count++;
+    return { ...player, payment: { ...payment, fee: newFee, status: newFee > 0 ? 'PENDING' : 'EXEMPT' } };
+  };
+
+  const updated = teams.map(team => {
+    if (team.categoryId !== before.id) return team;
+    const player1 = reprice(team.player1);
+    const player2 = reprice(team.player2);
+    if (player1 === team.player1 && player2 === team.player2) return team;
+    const paymentStatus = getTeamPaymentStatus(getAthletePayment({ ...team, player1 }, 1, newEntry).status, getAthletePayment({ ...team, player2 }, 2, newEntry).status);
+    return { ...team, player1, player2, paymentStatus };
+  });
+  return { teams: updated, count };
+}
 
 export const SHIRT_SIZES = ['P', 'M', 'G', 'GG', 'XG'];
 
@@ -140,10 +233,42 @@ export function getAthleteOtherCategories(athlete, teams = [], categories = [], 
   return otherEntries;
 }
 
+export const getEntryFee = category => Number(category?.entryFee ?? 70);
+
+// Valor da 2ª categoria, ou null quando não há desconto. Nunca passa do valor normal, então categoria gratuita continua gratuita.
+export function getSecondCategoryFee(category) {
+  const fee = category?.secondCategoryFee;
+  const entryFee = getEntryFee(category);
+  return fee === undefined || fee === null || fee === '' || entryFee <= 0 ? null : Math.min(Number(fee), entryFee);
+}
+
+export function getTeamPaymentStatus(status1, status2) {
+  if (status1 === 'EXEMPT' && status2 === 'EXEMPT') return 'EXEMPT';
+  const settled = s => s === 'PAID_FULL' || s === 'EXEMPT';
+  return settled(status1) && settled(status2) ? 'PAID_FULL' : 'PENDING';
+}
+
+/**
+ * Muda o status de um atleta sem perder o valor da inscrição dele.
+ * Isento mantém o valor guardado para o caso de voltar a pagar.
+ */
+export function withAthleteStatus(payment, status) {
+  const { baseFee, ...rest } = payment;
+  const today = new Date().toISOString().slice(0, 10);
+  return {
+    ...rest,
+    status,
+    fee: baseFee,
+    amount: status === 'PAID_FULL' ? (rest.amount > 0 ? rest.amount : baseFee) : 0,
+    date: status === 'PAID_FULL' ? rest.date || today : null,
+  };
+}
+
 /**
  * Helper to get athlete payment details with fallback to team-level values.
  * In the new model, category entryFee is configured PER ATHLETE.
  * Specific athlete-level fee adjustments (e.g. 2nd category discount) are respected.
+ * fee = quanto cobrar agora (0 para isento); baseFee = valor da inscrição, mesmo para isento.
  */
 export function getAthletePayment(team, playerNum, entryFee) {
   const player = playerNum === 1 ? team?.player1 : team?.player2;
@@ -158,6 +283,9 @@ export function getAthletePayment(team, playerNum, entryFee) {
         ? Number(player.fee)
         : defaultCategoryFee);
 
+  // Isenções antigas foram gravadas com valor 0: nelas vale o valor da categoria
+  const exemptBaseFee = athleteFee > 0 ? athleteFee : defaultCategoryFee;
+
   if (player?.payment) {
     const isExempt = player.payment.status === 'EXEMPT';
     return {
@@ -167,6 +295,7 @@ export function getAthletePayment(team, playerNum, entryFee) {
       date: player.payment.date || null,
       notes: player.payment.notes || '',
       fee: isExempt ? 0 : athleteFee,
+      baseFee: isExempt ? exemptBaseFee : athleteFee,
       isCustomFee: Boolean(hasCustomFee),
       isSecondCategory: Boolean(player.payment.isSecondCategory || player.isSecondCategory),
     };
@@ -192,6 +321,7 @@ export function getAthletePayment(team, playerNum, entryFee) {
     date: team?.paymentDate || null,
     notes: team?.paymentNotes || '',
     fee: isExempt ? 0 : athleteFee,
+    baseFee: isExempt ? exemptBaseFee : athleteFee,
     isCustomFee: Boolean(hasCustomFee),
     isSecondCategory: Boolean(player?.isSecondCategory),
   };

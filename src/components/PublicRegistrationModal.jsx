@@ -14,7 +14,26 @@ import {
   ArrowRight,
   RefreshCw
 } from 'lucide-react';
-import { getAthleteOtherCategories } from '../types/tournament';
+import { SHIRT_SIZES, getMaxTeams, getSecondCategoryFee } from '../types/tournament';
+
+function ShirtSizeField({ value, onChange }) {
+  return (
+    <label className="block">
+      <span className="block text-[11px] text-slate-300 mb-1 font-bold">
+        Tamanho da camisa <span className="text-rose-400 font-extrabold">* (Obrigatório)</span>
+      </span>
+      <select
+        required
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white focus:outline-none focus:border-amber-500"
+      >
+        <option value="">Escolha...</option>
+        {SHIRT_SIZES.map(size => <option key={size} value={size}>{size}</option>)}
+      </select>
+    </label>
+  );
+}
 
 export default function PublicRegistrationModal({
   isOpen,
@@ -22,7 +41,7 @@ export default function PublicRegistrationModal({
   categories = [],
   teams = [],
   eventInfo = {},
-  onRegisterTeam,
+  onRegister, // (dados) => Promise com o resumo da inscrição
   onViewTeamsList,
   defaultCategoryId = null,
 }) {
@@ -33,6 +52,10 @@ export default function PublicRegistrationModal({
   const [player2Name, setPlayer2Name] = useState('');
   const [player2Phone, setPlayer2Phone] = useState('');
   
+  const [player1Size, setPlayer1Size] = useState('');
+  const [player2Size, setPlayer2Size] = useState('');
+  const [isSending, setIsSending] = useState(false);
+
   const [errorMessage, setErrorMessage] = useState('');
   const [successData, setSuccessData] = useState(null);
   const [pixCopied, setPixCopied] = useState(false);
@@ -41,10 +64,10 @@ export default function PublicRegistrationModal({
 
   const currentCategory = categories.find(c => c.id === selectedCatId) || categories[0] || null;
   const currentCategoryTeams = teams.filter(t => t.categoryId === currentCategory?.id);
-  const maxTeams = Number(currentCategory?.maxTeams) || 16;
-  const isCategoryFull = currentCategoryTeams.length >= maxTeams;
+  const maxTeams = getMaxTeams(currentCategory);
+  const isCategoryFull = maxTeams !== null && currentCategoryTeams.length >= maxTeams;
 
-  const handleSave = (e) => {
+  const handleSave = async (e) => {
     e.preventDefault();
     setErrorMessage('');
 
@@ -75,73 +98,19 @@ export default function PublicRegistrationModal({
       return;
     }
 
-    // Check if athletes are in a second category
-    const otherCats1 = getAthleteOtherCategories({ name: player1Name, phone: player1Phone }, teams, categories, null, selectedCatId);
-    const otherCats2 = getAthleteOtherCategories({ name: player2Name, phone: player2Phone }, teams, categories, null, selectedCatId);
-
-    const isP1SecondCat = otherCats1.length > 0;
-    const isP2SecondCat = otherCats2.length > 0;
-
-    const p1Fee = isP1SecondCat && currentCategory?.secondCategoryFee !== undefined && currentCategory?.secondCategoryFee !== null
-      ? Number(currentCategory.secondCategoryFee)
-      : Number(currentCategory?.entryFee || 70);
-
-    const p2Fee = isP2SecondCat && currentCategory?.secondCategoryFee !== undefined && currentCategory?.secondCategoryFee !== null
-      ? Number(currentCategory.secondCategoryFee)
-      : Number(currentCategory?.entryFee || 70);
-
-    const newTeam = {
-      id: `team-${Date.now()}`,
-      categoryId: selectedCatId,
-      displayName: teamName.trim(),
-      city: eventInfo?.city || '',
-      isSeed: false,
-      paymentStatus: 'PENDING',
-      paymentMethod: 'PIX',
-      paidAmount: 0,
-      paymentNotes: 'Inscrição realizada via tela inicial',
-      createdAt: new Date().toISOString(),
-      player1: {
-        name: player1Name.trim(),
-        phone: player1Phone.trim(),
-        nickname: '',
-        shirtSize: 'M',
-        payment: {
-          status: 'PENDING',
-          method: 'PIX',
-          amount: 0,
-          fee: p1Fee,
-          isSecondCategory: isP1SecondCat,
-        }
-      },
-      player2: {
-        name: player2Name.trim(),
-        phone: player2Phone.trim(),
-        nickname: '',
-        shirtSize: 'M',
-        payment: {
-          status: 'PENDING',
-          method: 'PIX',
-          amount: 0,
-          fee: p2Fee,
-          isSecondCategory: isP2SecondCat,
-        }
-      },
-    };
-
-    if (onRegisterTeam) {
-      onRegisterTeam(newTeam);
+    setIsSending(true);
+    try {
+      setSuccessData(await onRegister({
+        categoryId: selectedCatId,
+        displayName: teamName,
+        player1: { name: player1Name, phone: player1Phone, shirtSize: player1Size },
+        player2: { name: player2Name, phone: player2Phone, shirtSize: player2Size },
+      }));
+    } catch (err) {
+      setErrorMessage(err.message);
+    } finally {
+      setIsSending(false);
     }
-
-    setSuccessData({
-      team: newTeam,
-      category: currentCategory,
-      p1Fee,
-      p2Fee,
-      totalFee: p1Fee + p2Fee,
-      isP1SecondCat,
-      isP2SecondCat,
-    });
   };
 
   const handleCopyPix = () => {
@@ -158,6 +127,8 @@ export default function PublicRegistrationModal({
     setPlayer1Phone('');
     setPlayer2Name('');
     setPlayer2Phone('');
+    setPlayer1Size('');
+    setPlayer2Size('');
     setErrorMessage('');
     setSuccessData(null);
   };
@@ -213,35 +184,26 @@ export default function PublicRegistrationModal({
                 <div className="flex items-center justify-between pb-2 border-b border-slate-800/80">
                   <span className="text-xs font-bold text-slate-400">Dupla Confirmada:</span>
                   <span className="text-sm font-black text-amber-400 font-display">
-                    {successData.team.displayName}
+                    {successData.displayName}
                   </span>
                 </div>
 
                 <div className="flex items-center justify-between text-xs">
                   <span className="text-slate-400 font-semibold">Categoria:</span>
                   <div className="flex items-center gap-1.5">
-                    <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: successData.category?.color || '#F59E0B' }} />
-                    <span className="font-bold text-white">{successData.category?.name}</span>
+                    <span className="font-bold text-white">{successData.categoryName}</span>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs pt-2 border-t border-slate-800/60">
                   <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
                     <span className="text-[10px] uppercase font-bold text-slate-400 block">Atleta 1</span>
-                    <span className="font-bold text-white block mt-0.5">{successData.team.player1.name}</span>
-                    <span className="text-slate-400 text-[11px] flex items-center gap-1 mt-0.5">
-                      <Phone className="w-3 h-3 text-emerald-400" />
-                      {successData.team.player1.phone}
-                    </span>
+                    <span className="font-bold text-white block mt-0.5">{successData.players[0].name}</span>
                   </div>
 
                   <div className="p-2.5 rounded-xl bg-slate-900 border border-slate-800">
                     <span className="text-[10px] uppercase font-bold text-slate-400 block">Atleta 2</span>
-                    <span className="font-bold text-white block mt-0.5">{successData.team.player2.name}</span>
-                    <span className="text-slate-400 text-[11px] flex items-center gap-1 mt-0.5">
-                      <Phone className="w-3 h-3 text-emerald-400" />
-                      {successData.team.player2.phone}
-                    </span>
+                    <span className="font-bold text-white block mt-0.5">{successData.players[1].name}</span>
                   </div>
                 </div>
 
@@ -254,7 +216,7 @@ export default function PublicRegistrationModal({
               </div>
 
               {/* PIX Payment Box */}
-              {eventInfo?.pixKey && (
+              {eventInfo?.pixKey && successData.totalFee > 0 && (
                 <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-left space-y-2.5">
                   <div className="flex items-center justify-between">
                     <span className="text-xs font-black text-amber-300 uppercase tracking-wider flex items-center gap-1.5">
@@ -262,19 +224,19 @@ export default function PublicRegistrationModal({
                       Pagamento via PIX da Inscrição (Dupla)
                     </span>
                     <span className="text-xs font-black text-white bg-slate-900 px-2 py-0.5 rounded-lg border border-slate-800">
-                      R$ {successData.totalFee || (successData.category?.entryFee ? successData.category.entryFee * 2 : 140)},00
+                      R$ {successData.totalFee},00
                     </span>
                   </div>
 
-                  {(successData.isP1SecondCat || successData.isP2SecondCat) && (
+                  {successData.players.some(p => p.isSecondCategory) && (
                     <div className="p-2.5 rounded-xl bg-purple-500/15 border border-purple-500/30 text-[11px] text-purple-200 text-left space-y-1">
                       <div className="font-bold flex items-center gap-1 text-purple-300">
                         <RefreshCw className="w-3.5 h-3.5 animate-spin-slow" />
                         Identificada 2ª Categoria para atleta da dupla:
                       </div>
                       <div className="text-[10px] text-slate-300 space-y-0.5 pl-4">
-                        <div>• {successData.team.player1.name}: R$ {successData.p1Fee},00 {successData.isP1SecondCat ? '(Tarifa 2ª Categoria)' : '(1ª Categoria)'}</div>
-                        <div>• {successData.team.player2.name}: R$ {successData.p2Fee},00 {successData.isP2SecondCat ? '(Tarifa 2ª Categoria)' : '(1ª Categoria)'}</div>
+                        <div>• {successData.players[0].name}: R$ {successData.players[0].fee},00 {successData.players[0].isSecondCategory ? '(Tarifa 2ª Categoria)' : '(1ª Categoria)'}</div>
+                        <div>• {successData.players[1].name}: R$ {successData.players[1].fee},00 {successData.players[1].isSecondCategory ? '(Tarifa 2ª Categoria)' : '(1ª Categoria)'}</div>
                       </div>
                     </div>
                   )}
@@ -314,7 +276,7 @@ export default function PublicRegistrationModal({
                     type="button"
                     onClick={() => {
                       onClose();
-                      onViewTeamsList(successData.category?.id);
+                      onViewTeamsList(selectedCatId);
                     }}
                     className="flex-1 py-2.5 px-4 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 font-bold text-xs border border-slate-700 transition-all flex items-center justify-center gap-2 cursor-pointer"
                   >
@@ -355,8 +317,8 @@ export default function PublicRegistrationModal({
                   {currentCategory && (
                     <span className="text-[11px] text-amber-400 font-bold">
                       R$ {currentCategory.entryFee} / atleta (R$ {currentCategory.entryFee * 2} dupla)
-                      {currentCategory.secondCategoryFee && (
-                        <span className="text-purple-300 ml-1.5">• 2ª Cat: R$ {currentCategory.secondCategoryFee}</span>
+                      {getSecondCategoryFee(currentCategory) !== null && (
+                        <span className="text-purple-300 ml-1.5">• 2ª Cat: R$ {getSecondCategoryFee(currentCategory)}</span>
                       )}
                     </span>
                   )}
@@ -366,8 +328,8 @@ export default function PublicRegistrationModal({
                   {categories.map((cat) => {
                     const isSelected = selectedCatId === cat.id;
                     const catTeamsCount = teams.filter(t => t.categoryId === cat.id).length;
-                    const catMax = Number(cat.maxTeams) || 16;
-                    const isFull = catTeamsCount >= catMax;
+                    const catMax = getMaxTeams(cat);
+                    const isFull = catMax !== null && catTeamsCount >= catMax;
 
                     return (
                       <button
@@ -393,13 +355,13 @@ export default function PublicRegistrationModal({
                           <div>
                             <span className="font-semibold text-amber-300">R$ {cat.entryFee}</span>
                             <span className="text-[10px] text-slate-400"> / atleta</span>
-                            {cat.secondCategoryFee && (
+                            {getSecondCategoryFee(cat) !== null && (
                               <span className="text-[10px] text-purple-400 font-semibold block">
-                                2ª Cat: R$ {cat.secondCategoryFee}
+                                2ª Cat: R$ {getSecondCategoryFee(cat)}
                               </span>
                             )}
                           </div>
-                          <span>{catTeamsCount} / {catMax} vagas</span>
+                          <span className={isFull ? 'text-rose-300 font-bold' : ''}>{isFull ? 'Esgotada' : catMax === null ? `${catTeamsCount} inscritas` : `${catTeamsCount} / ${catMax} vagas`}</span>
                         </div>
                       </button>
                     );
@@ -470,6 +432,7 @@ export default function PublicRegistrationModal({
                       />
                     </div>
                   </div>
+                  <ShirtSizeField value={player1Size} onChange={setPlayer1Size} />
                 </div>
               </div>
 
@@ -515,15 +478,17 @@ export default function PublicRegistrationModal({
                       />
                     </div>
                   </div>
+                  <ShirtSizeField value={player2Size} onChange={setPlayer2Size} />
                 </div>
               </div>
 
               {/* Submit Save Button */}
               <button
                 type="submit"
-                className="w-full py-3.5 px-4 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-sm shadow-glow-amber transition-all transform hover:scale-[1.01] active:scale-[0.99] flex items-center justify-center gap-2 mt-4 cursor-pointer"
+                disabled={isSending || isCategoryFull}
+                className="w-full disabled:opacity-50 disabled:cursor-not-allowed py-3.5 px-4 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-slate-950 font-black text-sm shadow-glow-amber transition-all transform hover:scale-[1.01] active:scale-[0.99] flex items-center justify-center gap-2 mt-4 cursor-pointer"
               >
-                <span>Salvar Inscrição</span>
+                <span>{isCategoryFull ? 'Vagas esgotadas nesta categoria' : isSending ? 'Enviando...' : 'Salvar Inscrição'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
             </form>

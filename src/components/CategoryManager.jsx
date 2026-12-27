@@ -1,10 +1,13 @@
 import React, { useState } from 'react';
-import { Layers, Plus, Edit2, Trash2, CheckCircle2, DollarSign, Users, Award, Shield } from 'lucide-react';
+import { Layers, Plus, Edit2, Trash2, CheckCircle2, DollarSign, Users, Award, Shield, ListPlus } from 'lucide-react';
+import { UNLIMITED_TEAMS, getMaxTeams, getMissingDefaultCategories, repriceCategory } from '../types/tournament';
 
 export default function CategoryManager({ 
   categories, 
   setCategories, 
   teams, 
+  setTeams,
+  canFinancial = false,
   selectedCategoryId, 
   setSelectedCategoryId,
   onGoToTeams,
@@ -13,6 +16,8 @@ export default function CategoryManager({
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingCategory, setEditingCategory] = useState(null);
 
+  const [applyToPending, setApplyToPending] = useState(true);
+
   const [formData, setFormData] = useState({
     name: '',
     shortName: '',
@@ -20,11 +25,19 @@ export default function CategoryManager({
     entryFee: 70, // por atleta
     secondCategoryFee: 50, // valor opcional para 2ª categoria
     maxTeams: 16,
+    unlimited: false,
     pointsToWin: 18,
     setsToWin: 1,
     twoPointDifference: true,
     color: '#F59E0B',
   });
+
+  const missingDefaults = getMissingDefaultCategories(categories);
+
+  const handleAddDefaults = () => {
+    setCategories([...categories, ...missingDefaults]);
+    if (categories.length === 0) setSelectedCategoryId(missingDefaults[0].id);
+  };
 
   const openCreateModal = () => {
     setEditingCategory(null);
@@ -35,6 +48,7 @@ export default function CategoryManager({
       entryFee: 70,
       secondCategoryFee: 50,
       maxTeams: 16,
+      unlimited: false,
       pointsToWin: 18,
       setsToWin: 1,
       twoPointDifference: true,
@@ -49,31 +63,41 @@ export default function CategoryManager({
       name: cat.name,
       shortName: cat.shortName,
       description: cat.description || '',
-      entryFee: cat.entryFee || 70,
+      entryFee: cat.entryFee ?? 70,
       secondCategoryFee: cat.secondCategoryFee !== undefined && cat.secondCategoryFee !== null ? cat.secondCategoryFee : '',
-      maxTeams: cat.maxTeams || 16,
+      maxTeams: getMaxTeams(cat) ?? 16,
+      unlimited: getMaxTeams(cat) === null,
       pointsToWin: cat.pointsToWin || 18,
       setsToWin: cat.setsToWin || 1,
       twoPointDifference: cat.twoPointDifference ?? true,
       color: cat.color || '#F59E0B',
     });
+    setApplyToPending(true);
     setIsModalOpen(true);
   };
+
+  const { unlimited, ...fields } = formData;
+  const dataToSave = {
+    ...fields,
+    maxTeams: unlimited ? UNLIMITED_TEAMS : Number(formData.maxTeams) || 16,
+    entryFee: Number(formData.entryFee || 0),
+    secondCategoryFee: formData.secondCategoryFee !== '' && formData.secondCategoryFee !== null && !isNaN(formData.secondCategoryFee)
+      ? Number(formData.secondCategoryFee)
+      : null,
+  };
+
+  const enrolledCount = editingCategory ? teams.filter(t => t.categoryId === editingCategory.id).length : 0;
+  const repriced = editingCategory && canFinancial
+    ? repriceCategory(teams, editingCategory, { ...editingCategory, ...dataToSave })
+    : { teams, count: 0 };
 
   const handleSave = (e) => {
     e.preventDefault();
     if (!formData.name.trim()) return;
 
-    const dataToSave = {
-      ...formData,
-      entryFee: Number(formData.entryFee || 0),
-      secondCategoryFee: formData.secondCategoryFee !== '' && formData.secondCategoryFee !== null && !isNaN(formData.secondCategoryFee)
-        ? Number(formData.secondCategoryFee)
-        : null,
-    };
-
     if (editingCategory) {
       setCategories(categories.map(c => c.id === editingCategory.id ? { ...c, ...dataToSave } : c));
+      if (applyToPending && repriced.count > 0) setTeams(repriced.teams);
     } else {
       const newCat = {
         id: `cat-${Date.now()}`,
@@ -138,13 +162,25 @@ export default function CategoryManager({
           </p>
         </div>
         {!isReadOnly && (
-          <button
-            onClick={openCreateModal}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold text-sm shadow-lg shadow-purple-500/20 transition-all active:scale-95"
-          >
-            <Plus className="w-4 h-4" />
-            Nova Categoria
-          </button>
+          <div className="flex flex-wrap gap-2">
+            {missingDefaults.length > 0 && (
+              <button
+                onClick={handleAddDefaults}
+                title={missingDefaults.map(c => c.name).join(', ')}
+                className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-purple-500/40 text-purple-200 font-bold text-sm transition-all active:scale-95"
+              >
+                <ListPlus className="w-4 h-4" />
+                Adicionar categorias padrão ({missingDefaults.length})
+              </button>
+            )}
+            <button
+              onClick={openCreateModal}
+              className="flex items-center gap-2 px-4 py-2.5 rounded-xl bg-gradient-to-r from-purple-600 to-indigo-600 hover:from-purple-500 hover:to-indigo-500 text-white font-bold text-sm shadow-lg shadow-purple-500/20 transition-all active:scale-95"
+            >
+              <Plus className="w-4 h-4" />
+              Nova Categoria
+            </button>
+          </div>
         )}
       </div>
 
@@ -210,13 +246,14 @@ export default function CategoryManager({
                 </div>
 
                 {!isReadOnly && (
-                  <div className="flex items-center gap-1">
+                  // O cartão inteiro abre as duplas; estes botões não podem acionar isso
+                  <div className="flex items-center gap-1" onClick={e => e.stopPropagation()}>
                     <button
                       onClick={() => openEditModal(cat)}
-                      className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white transition-colors"
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs font-bold text-slate-200 hover:text-white transition-colors"
                       title="Editar Categoria"
                     >
-                      <Edit2 className="w-4 h-4" />
+                      <Edit2 className="w-3.5 h-3.5" /> Editar
                     </button>
                     <button
                       onClick={() => handleDelete(cat.id)}
@@ -240,7 +277,7 @@ export default function CategoryManager({
                     <Users className="w-3 h-3 text-cyan-400" /> Duplas
                   </span>
                   <p className="text-sm font-bold text-slate-200 mt-0.5">
-                    {categoryTeams.length} <span className="text-xs font-normal text-slate-500">cadastradas</span>
+                    {categoryTeams.length} <span className="text-xs font-normal text-slate-500">{getMaxTeams(cat) === null ? '· sem limite' : `de ${getMaxTeams(cat)}`}</span>
                   </p>
                 </div>
 
@@ -298,7 +335,7 @@ export default function CategoryManager({
       {/* Modal Create / Edit */}
       {isModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm animate-in fade-in">
-          <div className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg p-6 shadow-2xl space-y-4">
+          <div role="dialog" aria-modal="true" className="bg-slate-900 border border-slate-700 rounded-2xl w-full max-w-lg max-h-[90dvh] overflow-y-auto p-5 sm:p-6 shadow-2xl space-y-4">
             <h3 className="text-xl font-bold font-display text-white">
               {editingCategory ? 'Editar Categoria' : 'Nova Categoria'}
             </h3>
@@ -330,15 +367,15 @@ export default function CategoryManager({
 
                 <div className="sm:col-span-1">
                   <label className="block text-xs font-semibold text-slate-300 mb-1 flex items-center justify-between">
-                    <span>Taxa / Atleta (R$) *</span>
+                    <span>Inscrição / Atleta (R$) *</span>
                   </label>
                   <input
                     type="number"
                     min="0"
-                    step="5"
+                    step="any"
                     required
                     value={formData.entryFee}
-                    onChange={(e) => setFormData({ ...formData, entryFee: Number(e.target.value) })}
+                    onChange={(e) => setFormData({ ...formData, entryFee: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-emerald-400 font-bold focus:outline-none focus:border-purple-500"
                   />
                   <span className="text-[10px] text-slate-500 block mt-0.5">
@@ -353,10 +390,10 @@ export default function CategoryManager({
                   <input
                     type="number"
                     min="0"
-                    step="5"
+                    step="any"
                     placeholder="Opcional"
                     value={formData.secondCategoryFee ?? ''}
-                    onChange={(e) => setFormData({ ...formData, secondCategoryFee: e.target.value === '' ? '' : Number(e.target.value) })}
+                    onChange={(e) => setFormData({ ...formData, secondCategoryFee: e.target.value })}
                     className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-amber-400 font-bold focus:outline-none focus:border-purple-500"
                   />
                   <span className="text-[10px] text-slate-500 block mt-0.5">
@@ -364,6 +401,16 @@ export default function CategoryManager({
                   </span>
                 </div>
               </div>
+
+              {repriced.count > 0 && (
+                <label className="flex items-start gap-2 p-3 rounded-xl bg-amber-500/10 border border-amber-500/40 text-xs text-amber-200 cursor-pointer">
+                  <input type="checkbox" className="mt-0.5" checked={applyToPending} onChange={(e) => setApplyToPending(e.target.checked)} />
+                  <span>
+                    Aplicar o novo valor {repriced.count === 1 ? 'ao atleta já inscrito que ainda não pagou' : `aos ${repriced.count} atletas já inscritos que ainda não pagaram`}.
+                    <span className="block text-[11px] text-amber-200/80 mt-0.5">Quem já pagou e os valores combinados à parte não mudam.</span>
+                  </span>
+                </label>
+              )}
 
               <div>
                 <label className="block text-xs font-semibold text-slate-300 mb-1">Descrição / Requisitos</label>
@@ -378,23 +425,28 @@ export default function CategoryManager({
 
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-semibold text-slate-300 mb-1">Limite de Vagas</label>
-                  <select
-                    value={formData.maxTeams}
-                    onChange={(e) => setFormData({ ...formData, maxTeams: Number(e.target.value) })}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white focus:outline-none focus:border-purple-500"
-                  >
-                    <option value={999}>Ilimitado (Livre)</option>
-                    <option value={4}>4 Duplas</option>
-                    <option value={6}>6 Duplas</option>
-                    <option value={8}>8 Duplas</option>
-                    <option value={10}>10 Duplas</option>
-                    <option value={12}>12 Duplas</option>
-                    <option value={16}>16 Duplas</option>
-                    <option value={24}>24 Duplas</option>
-                    <option value={32}>32 Duplas</option>
-                    <option value={64}>64 Duplas</option>
-                  </select>
+                  <label htmlFor="cat-max-teams" className="block text-xs font-semibold text-slate-300 mb-1">Duplas permitidas *</label>
+                  <input
+                    id="cat-max-teams"
+                    type="number"
+                    min="2"
+                    max="256"
+                    step="1"
+                    required={!formData.unlimited}
+                    disabled={formData.unlimited}
+                    value={formData.unlimited ? '' : formData.maxTeams}
+                    placeholder={formData.unlimited ? 'Sem limite' : ''}
+                    onChange={(e) => setFormData({ ...formData, maxTeams: e.target.value })}
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-white font-bold focus:outline-none focus:border-purple-500 disabled:opacity-60"
+                  />
+                  <label className="flex items-center gap-1.5 mt-1.5 text-[11px] text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={formData.unlimited}
+                      onChange={(e) => setFormData({ ...formData, unlimited: e.target.checked })}
+                    />
+                    Sem limite
+                  </label>
                 </div>
 
                 <div>
@@ -411,6 +463,21 @@ export default function CategoryManager({
                   </select>
                 </div>
               </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-300 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={formData.twoPointDifference}
+                  onChange={(e) => setFormData({ ...formData, twoPointDifference: e.target.checked })}
+                />
+                Vencer o set com 2 pontos de diferença
+              </label>
+
+              {!unlimited && enrolledCount > 0 && enrolledCount >= Number(formData.maxTeams) && formData.maxTeams !== '' && (
+                <p role="status" className="p-3 rounded-xl bg-amber-500/10 border border-amber-500/40 text-xs text-amber-200">
+                  Esta categoria já tem {enrolledCount} {enrolledCount === 1 ? 'dupla' : 'duplas'}. Com este limite, a inscrição pelo site fica fechada. Nenhuma dupla é removida.
+                </p>
+              )}
 
               {/* Color Picker */}
               <div>
