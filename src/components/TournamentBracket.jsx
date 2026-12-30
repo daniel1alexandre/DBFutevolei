@@ -579,6 +579,11 @@ export default function TournamentBracket({
           <p className="text-xs text-slate-400 mt-2">
             Categoria selecionada: <strong className="text-amber-400">{category?.name}</strong> • Cada dupla tem direito a uma repescagem (2 derrotas para eliminação).
           </p>
+          {hasValidBracket && Object.values(bracket.matches).some(m => m.waitsFor) && (
+            <p className="text-xs text-slate-400 mt-1">
+              As últimas rodadas da repescagem são montadas conforme os resultados, para nenhum confronto se repetir antes da final da repescagem.
+            </p>
+          )}
         </div>
 
         {hasValidBracket ? (

@@ -284,8 +284,10 @@ const isWalkover = m => Boolean(m.isBye || m.team1?.isBye || m.team2?.isBye);
 
 // Jogos que precisam terminar antes deste. Folgas não são jogadas, então valem os jogos que vêm antes delas.
 function playedSources(match, matches) {
-  return Object.values(matches)
-    .filter(m => m.nextWinnerMatchId === match.id || m.nextLoserMatchId === match.id)
+  const linked = Object.values(matches).filter(m => m.nextWinnerMatchId === match.id || m.nextLoserMatchId === match.id);
+  // Vaga da repescagem ainda não decidida: valem todos os jogos que podem definir a rodada
+  const sources = match.waitsFor && linked.length < 2 ? match.waitsFor.map(id => matches[id]) : linked;
+  return sources
     .flatMap(m => (isWalkover(m) ? playedSources(m, matches) : [m.id]));
 }
 

@@ -21,6 +21,22 @@ test('nenhum jogo começa antes de terminarem os que definem suas duplas', () =>
   }
 });
 
+test('com o torneio em andamento, a repescagem continua depois dos jogos de que depende', () => {
+  const cat = { id: 'a', name: 'A' };
+  const eventInfo = { date: '2027-01-10', courts: [1, 2, 3, 4].map(i => ({ id: `q${i}`, name: `Q${i}` })) };
+  for (const n of [6, 8, 13, 16, 27, 32]) for (let i = 0; i < 3; i++) {
+    let b = generateDoubleEliminationBracket(teams('a', n), cat);
+    for (let m, step = i; (m = Object.values(b.matches).find(x => x.status === 'READY')); step++) {
+      b = updateMatchScore(b, m.id, ...((step * 7 + i) % 3 ? [18, 9] : [9, 18]));
+      const { scheduledMatches, matchesById } = computeOfficialTournamentSchedule({ eventInfo, categories: [cat], brackets: { a: b }, teams: teams('a', n) });
+      assert.equal(scheduledMatches.length, 2 * n - 2);
+      for (const x of scheduledMatches) for (const dep of x.dependsOn) {
+        assert.ok(matchesById[`a/${dep}`].slotEndMins <= x.slotStartMins, `${n} duplas: ${x.id} antes de ${dep}`);
+      }
+    }
+  }
+});
+
 const pair = (id, categoryId, a, b) => ({ id, categoryId, displayName: id, player1: a, player2: b });
 const p = (name, phone = '') => ({ name, phone });
 function conflicts(all, days, score = b => b) {
