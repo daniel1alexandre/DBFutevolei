@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Trophy, X, AlertTriangle, Sparkles, PlusCircle } from 'lucide-react';
+import { Trophy, X, Sparkles, PlusCircle } from 'lucide-react';
 
 export default function CreateTournamentModal({
   isOpen,

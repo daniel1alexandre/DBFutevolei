@@ -41,6 +41,60 @@ test('de 2 a 32 duplas a chave termina, e cada dupla só sai com duas derrotas',
   }
 });
 
+// Só a final da repescagem e a grande final podem repetir um confronto
+function assertNoRematches(s) {
+  const last = s.losersRounds.at(-1).matchIds[0];
+  const seen = new Set();
+  for (const m of list(s).filter(x => real(x) && x.team1 && x.team2)) {
+    const pair = [m.team1.id, m.team2.id].sort().join('/');
+    if (m.id !== last && m.id !== 'GF-M1') assert.ok(!seen.has(pair), `${s.totalTeams} duplas: ${pair} de novo em ${m.id}`);
+    seen.add(pair);
+  }
+}
+
+test('nenhum confronto se repete antes da final da repescagem', () => {
+  // 8 vagas: todos os resultados possíveis, um por um
+  const explore = s => {
+    const m = list(s).find(x => x.status === 'READY' && x.id !== 'GF-M1');
+    if (!m) return assertNoRematches(s);
+    explore(score(s, m.id, 18, 9));
+    explore(score(s, m.id, 9, 18));
+  };
+  for (const n of [5, 6, 7, 8]) explore(draw(n));
+  for (let n = 9; n <= 32; n++) for (let i = 0; i < 25; i++) assertNoRematches(finish(draw(n)));
+});
+
+test('semifinal da repescagem: quem já se enfrentou só se reencontra na final', () => {
+  let found = 0;
+  for (let i = 0; i < 300; i++) {
+    let s = draw(8);
+    for (let m; (m = list(s).find(x => x.status === 'READY' && !['L-R3-M1', 'L-R4-M1', 'GF-M1', 'W-R3-M1'].includes(x.id)));) s = playOne(s, m);
+    if (s.matches['L-R3-M1'].team2) continue;
+    found++;
+    assert.equal(s.matches['L-R3-M1'].status, 'PENDING');
+    const direct = s.matches['L-R4-M1'].team2.id;
+    const beaten = s.matches['L-R3-M1'].team1.id;
+    assert.ok(list(s).some(m => m.winnerId === direct && m.loserId === beaten));
+    s = playOne(s, s.matches['W-R3-M1']);
+    assert.equal(s.matches['L-R3-M1'].team2.id, s.matches['W-R3-M1'].loserId);
+    assert.equal(s.matches['L-R3-M1'].status, 'READY');
+  }
+  assert.ok(found > 20);
+});
+
+test('chave sorteada antes desta regra continua com os mesmos caminhos', () => {
+  const old = draw(8);
+  for (const m of Object.values(old.matches)) delete m.waitsFor;
+  const link = (id, path, target, slot) => Object.assign(old.matches[id], { [`${path}MatchId`]: target, [`${path}Slot`]: slot });
+  link('L-R2-M1', 'nextWinner', 'L-R3-M1', 'team1');
+  link('L-R2-M2', 'nextWinner', 'L-R3-M1', 'team2');
+  link('W-R3-M1', 'nextLoser', 'L-R4-M1', 'team2');
+  const s = finish(old);
+  assertConsistent(s);
+  assert.equal(s.matches['L-R3-M1'].team1.id, s.matches['L-R2-M1'].winnerId);
+  assert.equal(s.matches['L-R4-M1'].team2.id, s.matches['W-R3-M1'].loserId);
+});
+
 test('corrigir qualquer placar, em qualquer momento, nunca deixa dupla errada na chave', () => {
   for (const n of [4, 5, 8, 11, 16]) {
     for (let round = 0; round < 25; round++) {
@@ -56,6 +110,7 @@ test('corrigir qualquer placar, em qualquer momento, nunca deixa dupla errada na
       }
       s = finish(s);
       assertConsistent(s);
+      assertNoRematches(s);
       assert.equal(s.standings[0].place, 1);
     }
   }

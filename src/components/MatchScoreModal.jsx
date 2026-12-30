@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { Trophy, Check, X, ShieldAlert, Award, Clock, Flame, Coffee, Lock, AlertTriangle, UserX, Activity } from 'lucide-react';
+import { Check, X, Coffee, Lock, UserX, Activity } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
 export default function MatchScoreModal({ 

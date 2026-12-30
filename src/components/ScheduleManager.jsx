@@ -6,9 +6,7 @@ import {
   ArrowDown,
   Printer,
   CheckCircle2,
-  Layers,
   Settings2,
-  Coffee,
   Flame,
   Search,
   Sliders,
@@ -33,6 +31,7 @@ import {
   timeToMinutes,
 } from '../utils/scheduleEngine';
 import { getMaxTeams } from '../types/tournament';
+import PlannedCourt from './PlannedCourt';
 
 // ─── Atletas com jogos no mesmo horário ─────────────────────────────────────
 function AthleteConflicts({ confirmed, possible, showDay }) {
@@ -298,7 +297,7 @@ function ProgramacaoPrevia({ scheduleResult, eventInfo }) {
 }
 
 // ─── ProgramacaoOficial Card ───────────────────────────────────────────────
-function ProgramacaoOficial({ scheduleResult, eventInfo, categories }) {
+function ProgramacaoOficial({ scheduleResult, eventInfo, categories, courts, onChangePlannedCourt }) {
   const { daysResults, scheduledMatches, categorySummaries, overallStats } = scheduleResult;
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedDayFilter, setSelectedDayFilter] = useState('ALL');
@@ -537,7 +536,7 @@ function ProgramacaoOficial({ scheduleResult, eventInfo, categories }) {
                     </div>
                   </td>
                   <td className="py-3 px-3 whitespace-nowrap">
-                    <span className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-slate-200 font-semibold">{m.court.name}</span>
+                    <PlannedCourt match={m} matches={scheduledMatches} courts={courts} onChange={onChangePlannedCourt} />
                   </td>
                   <td className="py-3 px-3 whitespace-nowrap">
                     <div className="flex items-center gap-1.5">
@@ -581,9 +580,10 @@ export default function ScheduleManager({
   setEventInfo,
   onNavigateToBracket,
   isReadOnly = false,
+  onChangePlannedCourt = null,
 }) {
   const [subMenu, setSubMenu] = useState(isReadOnly ? 'oficial' : 'config');
-  const [oficialTab, setOficialTab] = useState('previa');
+  const [oficialTab, setOficialTab] = useState(Object.keys(brackets).length > 0 ? 'oficial' : 'previa');
 
   const savedConfig = eventInfo?.scheduleConfig || {};
 
@@ -1475,7 +1475,7 @@ export default function ScheduleManager({
           </div>
 
           {oficialTab === 'previa' && <ProgramacaoPrevia scheduleResult={previaSchedule} eventInfo={eventInfo} />}
-          {oficialTab === 'oficial' && <ProgramacaoOficial scheduleResult={oficialSchedule} eventInfo={eventInfo} categories={categories} />}
+          {oficialTab === 'oficial' && <ProgramacaoOficial scheduleResult={oficialSchedule} eventInfo={eventInfo} categories={categories} courts={activeCourts} onChangePlannedCourt={onChangePlannedCourt} />}
         </div>
       )}
     </div>

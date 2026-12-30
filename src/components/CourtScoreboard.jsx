@@ -1,19 +1,5 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  X, 
-  Play, 
-  Pause, 
-  RotateCcw, 
-  Check, 
-  ArrowLeftRight, 
-  Volume2, 
-  Trophy, 
-  Timer, 
-  Flame,
-  Award,
-  Coffee,
-  Lock
-} from 'lucide-react';
+import { X, Play, Pause, RotateCcw, Check, ArrowLeftRight, Timer, Coffee, Lock } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
 export default function CourtScoreboard({ 

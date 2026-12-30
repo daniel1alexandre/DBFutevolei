@@ -1,29 +1,25 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { getMatchSlotSourceLabel } from '../utils/doubleEliminationEngine';
-import { 
-  GitBranch, 
-  Trophy, 
-  Play, 
-  Flame, 
-  CheckCircle2, 
-  Clock, 
-  ChevronRight, 
+import { formatDatePt } from '../utils/scheduleEngine';
+import PlannedCourt from './PlannedCourt';
+import {
+  GitBranch,
+  Trophy,
+  Flame,
+  CheckCircle2,
+  Clock,
+  ChevronRight,
   ChevronLeft,
-  Tv, 
-  Shuffle, 
-  ShieldAlert, 
+  Tv,
+  Shuffle,
   Crown,
-  Sparkles,
-  ArrowRight,
-  Maximize2,
   XCircle,
   Coffee,
   Lock,
   Hand,
   Share2,
   Check,
-  Link2,
-  Edit3
+  Edit3,
 } from 'lucide-react';
 
 export default function TournamentBracket({ 
@@ -44,7 +40,9 @@ export default function TournamentBracket({
   isReadOnly = false,
   canDraw = false,
   isPublic = false,
-  shareSlug = null
+  shareSlug = null,
+  schedule = null, // programação oficial: dia, horário e quadra de cada jogo
+  onChangePlannedCourt = null
 }) {
   const [activeBracketView, setActiveBracketView] = useState('ALL'); // 'ALL', 'WINNERS', 'LOSERS', 'FINAL'
   const [copiedShare, setCopiedShare] = useState(false);
@@ -175,6 +173,7 @@ export default function TournamentBracket({
     const match = matches[matchId];
     if (!match) return null;
 
+    const slot = schedule?.matchesById[`${category.id}/${match.id}`];
     const t1 = match.team1;
     const t2 = match.team2;
     const isCompleted = match.status === 'COMPLETED';
@@ -277,6 +276,14 @@ export default function TournamentBracket({
             </span>
           )}
         </div>
+
+        {slot && (
+          <div className="flex flex-wrap items-center gap-1.5 mb-1.5 text-xs font-bold text-amber-300">
+            <Clock className="w-3.5 h-3.5 flex-shrink-0" />
+            <span>{formatDatePt(slot.playDate) || slot.dayName} • {slot.timeFormatted} •</span>
+            <PlannedCourt match={slot} matches={schedule.scheduledMatches} courts={schedule.activeCourts} onChange={onChangePlannedCourt} />
+          </div>
+        )}
 
         {/* Bye Informative Banner */}
         {isBye && (
@@ -585,6 +592,11 @@ export default function TournamentBracket({
           <p className="text-xs text-slate-400 mt-2">
             Categoria selecionada: <strong className="text-amber-400">{category?.name}</strong> • Cada dupla tem direito a uma repescagem (2 derrotas para eliminação).
           </p>
+          {hasValidBracket && Object.values(bracket.matches).some(m => m.waitsFor) && (
+            <p className="text-xs text-slate-400 mt-1">
+              As últimas rodadas da repescagem são montadas conforme os resultados, para nenhum confronto se repetir antes da final da repescagem.
+            </p>
+          )}
         </div>
 
         {hasValidBracket ? (

@@ -1,36 +1,21 @@
 import React, { useState, useEffect, useMemo } from 'react';
-import { 
-  Tv, 
-  X, 
-  Maximize2, 
-  Minimize2, 
-  Flame, 
-  Clock, 
-  Trophy, 
-  CheckCircle, 
-  Layers, 
-  ArrowRight, 
-  Sparkles, 
-  Edit3, 
-  GripVertical, 
-  Move, 
-  ArrowDownCircle, 
-  Calendar, 
-  Play, 
-  Check, 
-  Filter,
+import {
+  X,
+  Maximize2,
+  Minimize2,
+  Flame,
+  Clock,
+  Trophy,
+  Edit3,
+  GripVertical,
+  Move,
+  ArrowDownCircle,
+  Calendar,
   CheckCircle2,
-  ChevronRight,
-  AlertCircle
 } from 'lucide-react';
 import { DEFAULT_COURTS } from '../types/tournament';
 import { getMatchSlotSourceLabel } from '../utils/doubleEliminationEngine';
-import { 
-  computeOfficialTournamentSchedule, 
-  formatDatePt, 
-  getRoundPriority,
-  timeToMinutes 
-} from '../utils/scheduleEngine';
+import { computeOfficialTournamentSchedule, formatDatePt, getRoundPriority } from '../utils/scheduleEngine';
 
 export default function ArenaLiveDisplay({ 
   teams = [],

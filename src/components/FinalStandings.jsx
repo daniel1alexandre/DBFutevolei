@@ -1,5 +1,5 @@
 import React, { useEffect } from 'react';
-import { Trophy, Medal, Award, Crown, Sparkles, Share2, Users } from 'lucide-react';
+import { Trophy, Medal, Award, Crown, Sparkles } from 'lucide-react';
 import confetti from 'canvas-confetti';
 
 export default function FinalStandings({ 

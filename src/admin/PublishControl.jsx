@@ -52,7 +52,7 @@ export default function PublishControl({ meta, canEdit, onChange }) {
         <ChevronDown className="w-3.5 h-3.5" />
       </button>
       {isOpen && (
-        <div className="absolute right-0 mt-2 w-80 max-w-[88vw] p-4 rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl space-y-4 z-50">
+        <div data-keep-open className="absolute right-0 mt-2 w-80 max-w-[88vw] p-4 rounded-2xl bg-slate-900 border border-slate-700 shadow-2xl space-y-4 z-50">
           <Toggle
             label="Página pública no ar"
             hint="Atletas veem chaves, jogos, horários e placares ao vivo. Telefones e pagamentos nunca aparecem."

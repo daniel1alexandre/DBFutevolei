@@ -18,6 +18,11 @@ export function minutesToTime(v) {
   return `${String(newH).padStart(2, '0')}:${String(newM).padStart(2, '0')}`;
 }
 
+const addDays = (date, n) => {
+  if (!n || !/^\d{4}-\d{2}-\d{2}$/.test(date || '')) return date;
+  return new Date(Date.parse(date) + n * 86400000).toISOString().slice(0, 10);
+};
+
 export function formatDatePt(dateStr) {
   if (!dateStr) return '';
   try {
@@ -107,8 +112,9 @@ export function buildDaySchedule({
       const prevRoundEnd = categoryRoundEndTimes[cat.id][prevRoundKey] || 0;
 
       // 2. Disponibilidade das duplas: nenhuma dupla joga em duas quadras simultaneamente
-      const t1Id = item.team1?.id || item.team1Name;
-      const t2Id = item.team2?.id || item.team2Name;
+      // (em jogo sorteado, vaga em aberto não é dupla: "Venc. Jogo #1" não ocupa quadra)
+      const t1Id = item.team1?.id || (item.realMatchId ? null : item.team1Name);
+      const t2Id = item.team2?.id || (item.realMatchId ? null : item.team2Name);
       const t1Ready = t1Id && !String(t1Id).startsWith('BYE') ? (teamBusyUntil[t1Id] || 0) : 0;
       const t2Ready = t2Id && !String(t2Id).startsWith('BYE') ? (teamBusyUntil[t2Id] || 0) : 0;
       const teamsEarliestReady = Math.max(t1Ready, t2Ready);
@@ -134,16 +140,20 @@ export function buildDaySchedule({
       }
 
       const s = bestReadyTime;
-      const co = activeCourts[bestCourt] || { id: `court-${bestCourt + 1}`, name: `Quadra ${bestCourt + 1}` };
+      // Quadra trocada à mão: vale no lugar da calculada, sem mexer no horário
+      const planned = activeCourts.findIndex(c => c.id === item.plannedCourtId);
+      const shownCourt = planned === -1 ? bestCourt : planned;
+      const co = activeCourts[shownCourt] || { id: `court-${bestCourt + 1}`, name: `Quadra ${bestCourt + 1}` };
 
       const matchObj = {
         ...item,
         dayId: dayInfo.id,
         dayName: dayInfo.name,
         dayDate: dayInfo.date,
-        courtIndex: bestCourt,
+        playDate: addDays(dayInfo.date, Math.floor(s / 1440)), // jogo que passa da meia-noite
+        courtIndex: shownCourt,
         court: co,
-        courtName: co.name || `Quadra ${bestCourt + 1}`,
+        courtName: co.name || `Quadra ${shownCourt + 1}`,
         slotStartMins: s,
         slotEndMins: s + slot,
         timeFormatted: minutesToTime(s),
@@ -220,6 +230,13 @@ export function buildDaySchedule({
   };
 }
 
+// Jogos em aberto marcados para esta quadra no mesmo horário deste jogo
+export function findCourtOccupants(matches, match, courtId) {
+  return matches.filter(m => m !== match && !(m.id === match.id && m.categoryId === match.categoryId)
+    && m.dayId === match.dayId && m.court.id === courtId && m.status !== 'COMPLETED'
+    && m.slotStartMins < match.slotEndMins && match.slotStartMins < m.slotEndMins);
+}
+
 // ─── Multi-Day Scheduling Builder ───────────────────────────────────────────
 export function buildMultiDaySchedule({
   days,
@@ -262,6 +279,13 @@ export function buildMultiDaySchedule({
     allCategorySummaries.push(...dayRes.categorySummaries);
   });
 
+  // Só uma troca de quadra feita à mão pode juntar dois jogos na mesma quadra e horário
+  if (allScheduledMatches.some(m => m.plannedCourtId)) {
+    for (const m of allScheduledMatches) {
+      m.courtClash = m.status === 'COMPLETED' ? null : findCourtOccupants(allScheduledMatches, m, m.court.id)[0] || null;
+    }
+  }
+
   const totalSlot = Number(sharedParams.matchDuration) + Number(sharedParams.warmupDuration) + Number(sharedParams.courtSwitchDuration);
 
   return {
@@ -284,8 +308,12 @@ const isWalkover = m => Boolean(m.isBye || m.team1?.isBye || m.team2?.isBye);
 
 // Jogos que precisam terminar antes deste. Folgas não são jogadas, então valem os jogos que vêm antes delas.
 function playedSources(match, matches) {
-  return Object.values(matches)
-    .filter(m => m.nextWinnerMatchId === match.id || m.nextLoserMatchId === match.id)
+  // Na repescagem montada pelos resultados valem sempre todos os jogos que podem definir a rodada:
+  // assim o horário marcado no sorteio não muda quando os adversários são conhecidos.
+  const sources = match.waitsFor
+    ? match.waitsFor.map(id => matches[id])
+    : Object.values(matches).filter(m => m.nextWinnerMatchId === match.id || m.nextLoserMatchId === match.id);
+  return sources
     .flatMap(m => (isWalkover(m) ? playedSources(m, matches) : [m.id]));
 }
 
@@ -328,6 +356,7 @@ export function getCategoryMatches(cat, day, brackets, teams) {
           bracket: bType,
           round: m.round,
           assignedCourt: m.court,
+          plannedCourtId: m.plannedCourtId || null,
           team1: m.team1,
           team2: m.team2,
           matchNumber: m.matchNumber,
@@ -432,6 +461,7 @@ export function computeOfficialTournamentSchedule({
     scheduleResult,
     scheduledMatches: scheduleResult.scheduledMatches,
     matchesById,
+    activeCourts,
   };
 }
 

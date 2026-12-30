@@ -1,30 +1,17 @@
 import React, { useState, useMemo } from 'react';
-import { 
-  FileText, 
-  Printer, 
-  Download, 
-  Filter, 
-  CheckCircle2, 
-  Clock, 
-  DollarSign, 
-  Users, 
-  Trophy, 
-  Phone, 
-  Calendar, 
-  Building, 
-  Receipt,
-  Layers,
+import {
+  FileText,
+  Printer,
+  Download,
+  DollarSign,
+  Users,
   Sparkles,
   Search,
   Plus,
-  Trash2,
-  Share2,
   Check,
-  ChevronDown,
   ArrowDownUp,
-  Medal
 } from 'lucide-react';
-import { PAYMENT_STATUS, PAYMENT_METHODS, getAthletePayment } from '../types/tournament';
+import { getAthletePayment } from '../types/tournament';
 
 export default function ReportsCenter({
   teams = [],
@@ -121,7 +108,7 @@ export default function ReportsCenter({
           athleteName: team.player1?.name || 'Jogador 1',
           nickname: team.player1?.nickname || '',
           phone: team.player1?.phone || '',
-          shirtSize: team.player1?.shirtSize || 'M',
+          shirtSize: team.player1?.shirtSize || '—',
           amount: p1.amount,
           fee: p1.fee,
           status: p1.status,
@@ -142,7 +129,7 @@ export default function ReportsCenter({
           athleteName: team.player2?.name || 'Jogador 2',
           nickname: team.player2?.nickname || '',
           phone: team.player2?.phone || '',
-          shirtSize: team.player2?.shirtSize || 'M',
+          shirtSize: team.player2?.shirtSize || '—',
           amount: p2.amount,
           fee: p2.fee,
           status: p2.status,
@@ -223,7 +210,7 @@ export default function ReportsCenter({
       csvContent += 'Dupla;Categoria;Atleta 1;Camisa 1;Tel 1;Atleta 2;Camisa 2;Tel 2;Cidade;Status Pagamento\r\n';
       filteredTeams.forEach(t => {
         const cat = categories.find(c => c.id === t.categoryId);
-        csvContent += `"${t.displayName}";"${cat?.name || ''}";"${t.player1?.name || ''}";"${t.player1?.shirtSize || 'M'}";"${t.player1?.phone || ''}";"${t.player2?.name || ''}";"${t.player2?.shirtSize || 'M'}";"${t.player2?.phone || ''}";"${t.city || ''}";"${t.paymentStatus || 'PENDING'}"\r\n`;
+        csvContent += `"${t.displayName}";"${cat?.name || ''}";"${t.player1?.name || ''}";"${t.player1?.shirtSize || '—'}";"${t.player1?.phone || ''}";"${t.player2?.name || ''}";"${t.player2?.shirtSize || '—'}";"${t.player2?.phone || ''}";"${t.city || ''}";"${t.paymentStatus || 'PENDING'}"\r\n`;
       });
     }
 
@@ -709,13 +696,13 @@ export default function ReportsCenter({
                             <td className="py-2.5 px-3">
                               <p className="font-semibold text-slate-200 print:text-black">{team.player1?.name}</p>
                               <p className="text-[10px] text-slate-400 print:text-gray-600">
-                                Camisa: {team.player1?.shirtSize || 'M'} • 📱 {team.player1?.phone || 'Sem tel'}
+                                Camisa: {team.player1?.shirtSize || '—'} • 📱 {team.player1?.phone || 'Sem tel'}
                               </p>
                             </td>
                             <td className="py-2.5 px-3">
                               <p className="font-semibold text-slate-200 print:text-black">{team.player2?.name}</p>
                               <p className="text-[10px] text-slate-400 print:text-gray-600">
-                                Camisa: {team.player2?.shirtSize || 'M'} • 📱 {team.player2?.phone || 'Sem tel'}
+                                Camisa: {team.player2?.shirtSize || '—'} • 📱 {team.player2?.phone || 'Sem tel'}
                               </p>
                             </td>
                             <td className="py-2.5 px-3 text-slate-400 print:text-black">{team.city || '-'}</td>
@@ -780,7 +767,7 @@ export default function ReportsCenter({
                             )}
                             {customFields.shirtSizes && (
                               <td className="py-2.5 px-3 text-slate-300 print:text-black font-mono">
-                                {team.player1?.shirtSize || 'M'} & {team.player2?.shirtSize || 'M'}
+                                {team.player1?.shirtSize || '—'} & {team.player2?.shirtSize || '—'}
                               </td>
                             )}
                             {customFields.city && (

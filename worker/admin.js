@@ -50,6 +50,7 @@ export async function handleAdmin(request, env, ctx, path) {
   if (action === 'live' && method === 'GET') return connectLive(request, env, tournament.id, 'admin');
   if (action === 'clear' && method === 'POST') return clearTournament(c, tournament);
   if (action === 'changes' && method === 'POST') return saveChanges(c, tournament);
+  if (action === 'planned-courts' && method === 'POST') return savePlannedCourts(c, tournament);
   if (action === 'brackets' && validId(parts[3])) {
     const categoryId = parts[3];
     if (parts[4] === 'draw' && method === 'POST') return drawBracket(c, tournament, categoryId);
@@ -377,6 +378,43 @@ async function saveScore(c, tournament, categoryId, matchId) {
     }
     return updated;
   });
+}
+
+// Troca a quadra marcada de um ou mais jogos de uma vez, inclusive de categorias diferentes
+async function savePlannedCourts(c, tournament) {
+  need(c.user, 'manageMatches');
+  const { env, user } = c;
+  const { changes } = await readJson(c.request, 5000);
+  const text = v => typeof v === 'string' && v.length > 0 && v.length <= 80;
+  if (!Array.isArray(changes) || !changes.length || changes.length > 10 || !changes.every(x => text(x?.categoryId) && text(x.matchId) && text(x.courtId))) {
+    throw new HttpError(400, 'Troca de quadra inválida.');
+  }
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const { brackets, categories } = await loadTournament(env, tournament.id);
+    const changed = new Map();
+    for (const { categoryId, matchId, courtId } of changes) {
+      const row = changed.get(categoryId) || brackets.find(b => b.id === categoryId);
+      const match = row && Object.hasOwn(row.data.matches, matchId) ? row.data.matches[matchId] : null;
+      if (!match) throw new HttpError(404, 'Jogo não encontrado.');
+      if (isByeMatch(match)) throw new HttpError(422, 'Esta partida é uma folga e não usa quadra.');
+      if (match.status === 'COMPLETED') throw new HttpError(422, `O Jogo #${match.matchNumber} já terminou.`);
+      changed.set(categoryId, { ...row, data: { ...row.data, matches: { ...row.data.matches, [matchId]: { ...match, plannedCourtId: courtId } } } });
+    }
+    try {
+      await runBatch(env, [...changed.values()].flatMap(b => [
+        guard(env, 'brackets', tournament.id, b.id, b.version),
+        upsert(env, 'brackets', tournament.id, b.id, b.data, b.version + 1, user.username),
+      ]));
+    } catch (err) {
+      if (err.code === 'CONFLICT') continue;
+      throw err;
+    }
+    for (const b of changed.values()) {
+      announce(c, tournament.id, { type: 'bracket', categoryId: b.id, version: b.version + 1, data: slimBracket(b.data, categories.find(x => x.id === b.id)?.data) });
+    }
+    return json({ brackets: Object.fromEntries([...changed.values()].map(b => [b.id, b.data])) });
+  }
+  throw conflict();
 }
 
 async function saveCourt(c, tournament, categoryId, matchId) {

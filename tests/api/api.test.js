@@ -100,6 +100,15 @@ test('sorteio, placares simultâneos, quadra e privacidade', async () => {
 
   // Mesmo código de jogo em categorias diferentes, na mesma quadra
   ok(await call('POST', T('/brackets/cat-bronze/matches/W-R1-M1/court'), { court: 'Quadra 1' }, mesario));
+  // Quadra marcada: troca entre categorias numa gravação só, e nada muda se um dos jogos não existir
+  const plan = (matchId, courtId, categoryId = 'cat-bronze') => ({ categoryId, matchId, courtId });
+  const planned = ok(await call('POST', T('/planned-courts'), { changes: [plan('W-R2-M1', 'court-2'), plan('W-R1-M2', 'court-1', 'cat-kids')] }, mesario)).brackets;
+  assert.equal(planned['cat-bronze'].matches['W-R2-M1'].plannedCourtId, 'court-2');
+  assert.equal(planned['cat-kids'].matches['W-R1-M2'].plannedCourtId, 'court-1');
+  assert.equal((await call('POST', T('/planned-courts'), { changes: [plan('W-R2-M1', 'court-3'), plan('NADA', 'court-1')] }, mesario)).status, 404);
+  assert.equal((await call('POST', T('/planned-courts'), { changes: [plan('W-R2-M1', 'court-3')] }, caixa)).status, 403);
+  assert.equal((await call('POST', T('/planned-courts'), { changes: 'x' }, mesario)).status, 400);
+  assert.equal(ok(await call('GET', T(''))).brackets.find(b => b.id === 'cat-bronze').data.matches['W-R2-M1'].plannedCourtId, 'court-2');
   assert.equal((await call('POST', T('/brackets/cat-kids/matches/W-R1-M1/court'), { court: 'Quadra 1' }, mesario)).status, 422);
 
   const score = m => call('POST', T(`/brackets/cat-bronze/matches/${m}/score`), { score1: 18, score2: 10 }, mesario);
@@ -140,8 +149,8 @@ test('público recebe o placar ao vivo', async () => {
 test('inscrição pública: valor do servidor, duplicidade, vagas e chave sorteada', async () => {
   const reg = (categoryId, a, b, extra = {}) => call('POST', `/api/t/${slug}/registrations`, {
     categoryId, displayName: `${a}/${b}`,
-    player1: { name: `${a} Silva`, phone: '(11) 91111-1111', shirtSize: 'G', payment: { status: 'PAID_FULL', fee: 0 } },
-    player2: { name: `${b} Souza`, phone: '(11) 92222-2222', shirtSize: 'P' }, ...extra,
+    player1: { name: `${a} Silva`, nickname: a, phone: '(11) 91111-1111', shirtSize: 'G', payment: { status: 'PAID_FULL', fee: 0 } },
+    player2: { name: `${b} Souza`, nickname: b, phone: '(11) 92222-2222', shirtSize: 'P' }, ...extra,
   }, null);
   const first = ok(await reg('cat-iniciante-mista', 'Ana', 'Beto', { paymentStatus: 'PAID_FULL' }));
   assert.equal(first.totalFee, 120);
@@ -150,11 +159,15 @@ test('inscrição pública: valor do servidor, duplicidade, vagas e chave sortea
   assert.equal((await reg('cat-bronze', 'Ana', 'Beto')).status, 409);
   const saved = ok(await call('GET', T(''))).teams.find(t => t.data.displayName === 'Ana/Beto').data;
   assert.equal(saved.paymentStatus, 'PENDING');
-  assert.equal(saved.player1.shirtSize, 'G');
+  assert.deepEqual([saved.player1.shirtSize, saved.player1.nickname], ['G', 'Ana']);
+  const full = { name: 'Eva Reis', nickname: 'Eva', phone: '11955550000', shirtSize: 'M' };
+  for (const missing of [{ name: 'Eva' }, { nickname: ' ' }]) {
+    assert.equal((await reg('cat-estreante-feminina', 'x', 'y', { player1: { ...full, ...missing }, player2: { ...full, name: 'Ivo Reis', phone: '11955550001' } })).status, 400, JSON.stringify(missing));
+  }
 
   const cat = ok(await call('GET', T(''))).categories.find(c => c.id === 'cat-iniciante-feminina');
   ok(await call('POST', T('/changes'), { categories: { upsert: [{ ...cat, data: { ...cat.data, maxTeams: 1 } }] } }));
-  const person = (n) => ({ displayName: `D${n}`, player1: { name: `Atleta A${n}`, phone: `119333300${n}0`, shirtSize: 'M' }, player2: { name: `Atleta B${n}`, phone: `119333300${n}1`, shirtSize: 'M' } });
+  const person = (n) => ({ displayName: `D${n}`, player1: { name: `Atleta A${n}`, nickname: 'A', phone: `119333300${n}0`, shirtSize: 'M' }, player2: { name: `Atleta B${n}`, nickname: 'B', phone: `119333300${n}1`, shirtSize: 'M' } });
   const both = await Promise.all([1, 2].map(n => reg('cat-iniciante-feminina', 'x', 'y', person(n))));
   assert.deepEqual(both.map(r => r.status).sort(), [201, 409]);
   ok(await call('PATCH', T(''), { registrationOpen: false }));

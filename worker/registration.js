@@ -1,4 +1,4 @@
-import { getAthleteOtherCategories, getEntryFee, getSecondCategoryFee, getTeamPaymentStatus } from '../src/types/tournament.js';
+import { getAthleteFormError, getAthleteOtherCategories, getEntryFee, getSecondCategoryFee, getTeamPaymentStatus } from '../src/types/tournament.js';
 import { HttpError } from './http.js';
 
 const text = (value, max) => (typeof value === 'string' ? value.trim().replace(/\s+/g, ' ').slice(0, max) : '');
@@ -30,12 +30,12 @@ export function buildRegistration(body, category, teams, categories, city) {
   const player = (input, n) => {
     const name = text(input?.name, 80);
     const phone = text(input?.phone, 20);
-    const digits = phone.replace(/\D/g, '');
+    const nickname = text(input?.nickname, 40);
     const shirtSize = text(input?.shirtSize, 10);
-    if (name.length < 3) throw new HttpError(400, `Informe o nome completo do Atleta ${n}.`);
-    if (digits.length < 10 || digits.length > 13) throw new HttpError(400, `Informe o WhatsApp do Atleta ${n} com DDD.`);
-    if (!shirtSize) throw new HttpError(400, `Escolha o tamanho da camisa do Atleta ${n}.`);
-    return { name, phone, nickname: '', shirtSize };
+    const athlete = { name, phone, nickname, shirtSize };
+    const error = getAthleteFormError(athlete, n);
+    if (error) throw new HttpError(400, error);
+    return athlete;
   };
   const displayName = text(body.displayName, 60);
   if (!displayName) throw new HttpError(400, 'Informe o nome da dupla.');

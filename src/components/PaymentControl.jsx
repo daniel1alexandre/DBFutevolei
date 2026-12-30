@@ -1,29 +1,22 @@
 import React, { useState, useEffect } from 'react';
-import { 
-  CreditCard, 
-  DollarSign, 
-  TrendingUp, 
-  CheckCircle2, 
-  Clock, 
-  QrCode, 
-  Copy, 
-  Check, 
-  Edit2, 
-  AlertCircle,
+import {
+  CreditCard,
+  DollarSign,
+  TrendingUp,
+  CheckCircle2,
+  QrCode,
+  Copy,
+  Check,
+  Edit2,
   MessageCircle,
   Receipt,
   Search,
   Plus,
   Trash2,
   Award,
-  PieChart,
-  Calendar,
-  Layers,
-  ArrowUpRight,
   Sparkles,
-  ChevronRight,
   ShieldCheck,
-  X
+  X,
 } from 'lucide-react';
 import { PAYMENT_STATUS, PAYMENT_METHODS, getAthletePayment, getAthleteOtherCategories, getEntryFee, getSecondCategoryFee, getTeamPaymentStatus, withAthleteStatus } from '../types/tournament';
 import { athleteKey, restorePayments, setAthletesPaid } from '../utils/payments';

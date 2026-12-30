@@ -222,6 +222,8 @@ export function generateDoubleEliminationBracket(teams, category) {
   }
 
   // WR2, WR3, etc. losers drop into LR2, LR4, LR6...
+  // Cruzamento que impede reencontros até a R4 da repescagem com 32 vagas; nas demais, a inversão já basta
+  const crossings = bracketSize === 32 ? { 2: [3, 2, 1, 0, 7, 6, 5, 4], 3: [2, 3, 0, 1] } : {};
   for (let wr = 2; wr <= numRoundsWinners; wr++) {
     const wrMatches = winnersRounds[wr - 1].matchIds;
     const lrTargetRoundIndex = (wr - 1) * 2; // e.g. WR2 -> LR2 (index 1), WR3 -> LR4 (index 3)
@@ -229,7 +231,7 @@ export function generateDoubleEliminationBracket(teams, category) {
       const lrMatches = losersRounds[lrTargetRoundIndex - 1].matchIds;
       for (let i = 0; i < wrMatches.length; i++) {
         // Cross-match inversion to avoid immediate rematches
-        const targetMatchIndex = (lrMatches.length - 1 - i) % lrMatches.length;
+        const targetMatchIndex = crossings[wr]?.[i] ?? lrMatches.length - 1 - i;
         matches[wrMatches[i]].nextLoserMatchId = lrMatches[targetMatchIndex];
         matches[wrMatches[i]].nextLoserSlot = 'team2';
       }
@@ -276,31 +278,25 @@ export function generateDoubleEliminationBracket(teams, category) {
   matches[losersFinalMatchId].nextWinnerMatchId = gfMatchId;
   matches[losersFinalMatchId].nextWinnerSlot = 'team2';
 
-  // Map and attach exact origin/source labels for every match slot
-  for (const matchId in matches) {
-    const m = matches[matchId];
-    if (m.nextWinnerMatchId && matches[m.nextWinnerMatchId]) {
-      const target = matches[m.nextWinnerMatchId];
-      const slot = m.nextWinnerSlot;
-      target[`${slot}Source`] = {
-        type: 'WINNER',
-        sourceMatchId: m.id,
-        sourceMatchNumber: m.matchNumber,
-        label: `Venc. Jogo #${m.matchNumber}`,
-      };
-      target[`${slot}SourceLabel`] = `Venc. Jogo #${m.matchNumber}`;
+  // Daqui em diante um cruzamento fixo não evita reencontros: a repescagem se organiza pelos resultados.
+  // Cada jogo guarda de quais jogos a sua rodada depende, na ordem padrão das vagas.
+  const sourcesOf = ids => ids.flatMap(id => ['team1', 'team2'].map(slot =>
+    Object.values(matches).find(m => (m.nextWinnerMatchId === id && m.nextWinnerSlot === slot) || (m.nextLoserMatchId === id && m.nextLoserSlot === slot)).id));
+  if (bracketSize >= 8) {
+    const firstFlexibleRound = { 8: 3, 16: 4, 32: 5 }[bracketSize];
+    for (const { matchIds } of losersRounds.slice(firstFlexibleRound - 1)) {
+      const waitsFor = sourcesOf(matchIds);
+      for (const id of matchIds) matches[id].waitsFor = waitsFor;
     }
-    if (m.nextLoserMatchId && matches[m.nextLoserMatchId]) {
-      const target = matches[m.nextLoserMatchId];
-      const slot = m.nextLoserSlot;
-      target[`${slot}Source`] = {
-        type: 'LOSER',
-        sourceMatchId: m.id,
-        sourceMatchNumber: m.matchNumber,
-        label: `Perd. Jogo #${m.matchNumber}`,
-      };
-      target[`${slot}SourceLabel`] = `Perd. Jogo #${m.matchNumber}`;
-    }
+    // A semifinal pode receber quem perdeu a final dos vencedores
+    const [semifinalId, finalId] = losersRounds.slice(-2).map(r => r.matchIds[0]);
+    matches[semifinalId].waitsFor = [...matches[semifinalId].waitsFor, matches[finalId].waitsFor[1]];
+  }
+
+  // Cada vaga sabe de qual jogo vem a dupla
+  for (const m of Object.values(matches)) {
+    if (m.nextWinnerMatchId) connect(matches, m.id, 'WINNER', m.nextWinnerMatchId, m.nextWinnerSlot);
+    if (m.nextLoserMatchId) connect(matches, m.id, 'LOSER', m.nextLoserMatchId, m.nextLoserSlot);
   }
 
   // Return full tournament state
@@ -321,6 +317,52 @@ export function generateDoubleEliminationBracket(teams, category) {
   return rebuildBracket(state);
 }
 
+function connect(matches, sourceId, type, targetId, slot) {
+  const source = matches[sourceId], target = matches[targetId];
+  const path = type === 'WINNER' ? 'nextWinner' : 'nextLoser';
+  const label = `${type === 'WINNER' ? 'Venc.' : 'Perd.'} Jogo #${source.matchNumber}`;
+  source[`${path}MatchId`] = targetId;
+  source[`${path}Slot`] = slot;
+  target[`${slot}Source`] = { type, sourceMatchId: sourceId, sourceMatchNumber: source.matchNumber, label };
+  target[`${slot}SourceLabel`] = label;
+}
+
+/**
+ * Repescagem organizada pelos resultados: decide quem enfrenta quem numa rodada, sem repetir confronto.
+ * Só a final da repescagem e a grande final podem ter reencontro. Vale para jogos com `waitsFor`;
+ * chaves sorteadas antes desta regra não têm esse campo e seguem com os caminhos fixos.
+ */
+function arrangeRound(matches, roundIds, final, met) {
+  const isSemifinal = roundIds.length === 1;
+  const waitsFor = matches[roundIds[0]].waitsFor.slice(0, isSemifinal ? 2 : 4);
+  const type = id => (matches[id].bracket === 'WINNERS' ? 'LOSER' : 'WINNER');
+  const teams = waitsFor.map(id => (matches[id].status === 'COMPLETED' ? matches[id][type(id) === 'LOSER' ? 'loserId' : 'winnerId'] : null));
+  const link = (sourceId, targetId, slot) => connect(matches, sourceId, type(sourceId), targetId, slot);
+  if (teams.includes(null)) return;
+
+  if (isSemifinal) {
+    // Semifinal. Se as duas já se enfrentaram, quem perdeu aquele jogo pega quem perdeu a final dos
+    // vencedores (as duas só têm uma derrota, para adversárias diferentes) e a outra vai direto à final.
+    const winnersFinal = final.waitsFor[1];
+    const loserId = met(...teams);
+    if (!loserId) {
+      waitsFor.forEach((id, i) => link(id, roundIds[0], `team${i + 1}`));
+      link(winnersFinal, final.id, 'team2');
+    } else {
+      const beaten = teams.indexOf(loserId);
+      link(waitsFor[beaten], roundIds[0], 'team1');
+      link(winnersFinal, roundIds[0], 'team2');
+      link(waitsFor[1 - beaten], final.id, 'team2');
+    }
+    return;
+  }
+
+  // Rodada de dois jogos. Cada dupla tem uma derrota só, então sempre existe uma combinação inédita.
+  const free = ([a, b, c, d]) => !met(teams[a], teams[b]) && !met(teams[c], teams[d]);
+  const order = [[0, 1, 2, 3], [0, 3, 2, 1], [0, 2, 1, 3]].find(free) || [0, 1, 2, 3];
+  order.forEach((from, i) => link(waitsFor[from], roundIds[Math.floor(i / 2)], `team${(i % 2) + 1}`));
+}
+
 const NO_RESULT = {
   score1: null, score2: null, sets: [], winnerId: null, loserId: null, isBye: false,
   isWO: false, woWinner: null, woLoser: null, isRetirement: false, retiredTeam: null,
@@ -335,23 +377,47 @@ const wasPlayed = m => m.status === 'COMPLETED' && !isAutomatic(m);
  */
 export function rebuildBracket(state) {
   const matches = Object.fromEntries(Object.entries(state.matches).map(([id, m]) => [id, { ...m }]));
-  const incoming = {}; // jogo -> vagas que ele recebe
-  for (const m of Object.values(matches)) {
-    if (m.nextWinnerMatchId) (incoming[m.nextWinnerMatchId] ||= {})[m.nextWinnerSlot] = { from: m.id, result: 'winnerId' };
-    if (m.nextLoserMatchId) (incoming[m.nextLoserMatchId] ||= {})[m.nextLoserSlot] = { from: m.id, result: 'loserId' };
+  const ordered = Object.values(matches).sort((x, y) => x.matchNumber - y.matchNumber);
+  // Rodadas da repescagem que se organizam pelos resultados: os caminhos são refeitos a cada recálculo
+  const flexible = (state.losersRounds || []).map(r => r.matchIds).filter(ids => matches[ids[0]].waitsFor);
+  const repescagemFinal = flexible.length ? matches[flexible.pop()[0]] : null;
+  const openSlot = (match, slot) => {
+    match[`${slot}Source`] = null;
+    match[`${slot}SourceLabel`] = `Após jogos ${match.waitsFor.map(id => matches[id].matchNumber).sort((x, y) => x - y).map(n => `#${n}`).join(', ')}`;
+  };
+  for (const [first, ...rest] of flexible) {
+    for (const id of matches[first].waitsFor) {
+      const path = matches[id].bracket === 'WINNERS' ? 'nextLoser' : 'nextWinner';
+      Object.assign(matches[id], { [`${path}MatchId`]: null, [`${path}Slot`]: null });
+    }
+    for (const id of [first, ...rest]) for (const slot of ['team1', 'team2']) openSlot(matches[id], slot);
   }
-  const teamFrom = ({ from, result }) => {
-    const source = matches[from];
-    if (source.status !== 'COMPLETED') return null;
+  if (repescagemFinal) {
+    Object.assign(matches[repescagemFinal.waitsFor[1]], { nextLoserMatchId: null, nextLoserSlot: null });
+    openSlot(repescagemFinal, 'team2');
+  }
+  // Duas duplas já jogaram entre si antes deste jogo? Devolve quem perdeu.
+  const metBefore = matchNumber => (a, b) => ordered.find(m =>
+    m.matchNumber < matchNumber && m.status === 'COMPLETED' && [a, b].includes(m.winnerId) && [a, b].includes(m.loserId))?.loserId;
+
+  const sourceOf = (matchId, slot) => ordered.find(m =>
+    (m.nextWinnerMatchId === matchId && m.nextWinnerSlot === slot) || (m.nextLoserMatchId === matchId && m.nextLoserSlot === slot));
+  const teamFrom = (source, matchId, slot) => {
+    if (source?.status !== 'COMPLETED') return null;
+    const result = source.nextWinnerMatchId === matchId && source.nextWinnerSlot === slot ? 'winnerId' : 'loserId';
     return [source.team1, source.team2].find(t => t?.id === source[result]) || null;
   };
   // Duplas que deram W.O. e os pontos que o adversário recebe nos jogos seguintes
   const walkoverTeams = {};
 
-  for (const m of Object.values(matches).sort((x, y) => x.matchNumber - y.matchNumber)) {
+  for (const m of ordered) {
+    const round = flexible.find(ids => ids[0] === m.id);
+    if (round) arrangeRound(matches, round, repescagemFinal, metBefore(m.matchNumber));
     let changed = false;
-    for (const [slot, source] of Object.entries(incoming[m.id] || {})) {
-      const team = teamFrom(source);
+    for (const slot of ['team1', 'team2']) {
+      const source = sourceOf(m.id, slot);
+      if (!source && !m.waitsFor) continue; // primeira rodada: as duplas vêm do sorteio
+      const team = teamFrom(source, m.id, slot);
       if (m[slot] && m[slot].id !== team?.id) changed = true;
       m[slot] = team;
     }
