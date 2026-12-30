@@ -17,6 +17,8 @@ import UserManagerModal from '../components/UserManagerModal';
 import ScheduleManager from '../components/ScheduleManager';
 import UniformManager from '../components/UniformManager';
 import PublishControl from './PublishControl';
+import PinButton from '../components/PinButton';
+import { useAutoHide } from '../components/useAutoHide';
 import LoginScreen from './LoginScreen';
 import ChangePasswordModal from './ChangePasswordModal';
 import { api } from '../api/client';
@@ -24,7 +26,7 @@ import { useTournament } from '../api/useTournament';
 import { can } from '../utils/permissions';
 import { checkIsTournamentCompleted } from '../utils/doubleEliminationEngine';
 import { computeOfficialTournamentSchedule } from '../utils/scheduleEngine';
-import { AlertCircle, Cloud, CloudOff, Menu, RefreshCw, Trophy, X } from 'lucide-react';
+import { AlertCircle, ChevronDown, Cloud, CloudOff, Menu, RefreshCw, Trophy, X } from 'lucide-react';
 
 const ACTIVE_KEY = 'futvolei_torneio_aberto';
 
@@ -114,6 +116,7 @@ function Panel({ user, tournaments, loadList }) {
   const [isAddTeamModalOpen, setIsAddTeamModalOpen] = useState(false);
   const [isMobileSidebarOpen, setIsMobileSidebarOpen] = useState(false);
   const [isMobile, setIsMobile] = useState(window.innerWidth < 768);
+  const topBar = useAutoHide('menu-superior-fixo');
   const [scoreMatch, setScoreMatch] = useState(null);
   const [courtMatch, setCourtMatch] = useState(null);
   const [targetMatchId, setTargetMatchId] = useState(null);
@@ -276,6 +279,10 @@ function Panel({ user, tournaments, loadList }) {
     />
   );
 
+  const isTopBarFixed = isMobile || topBar.isPinned;
+  // Com alterações sem salvar a barra fica à vista, para o aviso não passar despercebido
+  const isTopBarOpen = isTopBarFixed || topBar.isOpen || t.saveState === 'offline';
+
   return (
     <div className="flex h-screen overflow-hidden bg-[#0B0F17] text-slate-100">
       <Sidebar
@@ -306,8 +313,24 @@ function Panel({ user, tournaments, loadList }) {
         onCloseMobile={() => setIsMobileSidebarOpen(false)}
       />
 
-      <div className="flex-1 flex flex-col min-w-0 h-screen overflow-y-auto">
-        <header className="sticky top-0 z-30 bg-[#0d121c]/95 backdrop-blur-md border-b border-slate-800/80 px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 shadow-md flex-shrink-0">
+      <div className="relative flex-1 flex flex-col min-w-0 h-screen">
+        <div
+          {...(isMobile ? {} : topBar.containerProps)}
+          className={isTopBarFixed ? 'relative z-30 flex-shrink-0' : 'absolute inset-x-0 top-0 h-1.5 z-30'}
+        >
+        {!isTopBarFixed && (
+          <button
+            type="button"
+            onClick={() => topBar.open()}
+            aria-expanded={isTopBarOpen}
+            aria-label="Abrir barra superior"
+            title={eventInfo?.name || 'Painel'}
+            className={`no-print absolute top-0 left-1/2 -translate-x-1/2 h-5 w-20 rounded-b-xl bg-slate-900 border border-t-0 border-amber-500/50 text-amber-300 flex items-center justify-center shadow-lg transition-opacity ${isTopBarOpen ? 'opacity-0 pointer-events-none' : ''}`}
+          >
+            <ChevronDown className="w-4 h-4" />
+          </button>
+        )}
+        <header className={`bg-[#0d121c]/95 backdrop-blur-md border-b border-slate-800/80 px-4 sm:px-6 py-2.5 flex items-center justify-between gap-3 shadow-md transition-all duration-200 ${isTopBarFixed ? '' : 'absolute inset-x-0 top-0'} ${isTopBarOpen ? '' : '-translate-y-full invisible'}`}>
           <div className="flex items-center gap-3 min-w-0">
             <button
               onClick={() => setIsMobileSidebarOpen(true)}
@@ -325,9 +348,13 @@ function Panel({ user, tournaments, loadList }) {
             <div className="flex items-center gap-3 flex-shrink-0">
               <SaveStatus state={t.saveState} />
               <PublishControl meta={t.meta} canEdit={can(user, 'manageTournaments')} onChange={patchMeta} />
+              {!isMobile && <PinButton isPinned={topBar.isPinned} onClick={topBar.togglePin} name="menu superior" />}
             </div>
           )}
         </header>
+        </div>
+
+        <div className="flex-1 min-h-0 flex flex-col overflow-y-auto">
 
         <main className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-6 w-full flex-1">
           {!activeId && (
@@ -443,6 +470,7 @@ function Panel({ user, tournaments, loadList }) {
           )}
           {eventInfo && activeTab === 'arena' && arena}
         </main>
+        </div>
       </div>
 
       <TournamentManagerModal
