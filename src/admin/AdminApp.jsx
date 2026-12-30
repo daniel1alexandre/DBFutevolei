@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import Sidebar from '../components/Sidebar';
 import CategoryManager from '../components/CategoryManager';
 import TeamsManager from '../components/TeamsManager';
@@ -23,6 +23,7 @@ import { api } from '../api/client';
 import { useTournament } from '../api/useTournament';
 import { can } from '../utils/permissions';
 import { checkIsTournamentCompleted } from '../utils/doubleEliminationEngine';
+import { computeOfficialTournamentSchedule } from '../utils/scheduleEngine';
 import { AlertCircle, Cloud, CloudOff, Menu, RefreshCw, Trophy, X } from 'lucide-react';
 
 const ACTIVE_KEY = 'futvolei_torneio_aberto';
@@ -102,6 +103,10 @@ function Panel({ user, tournaments, loadList }) {
   const showError = useCallback(text => setNotice({ text, tone: 'error' }), []);
   const t = useTournament(activeId, user, showError);
   const { eventInfo, categories, teams, brackets, setEventInfo, setCategories, setTeams } = t;
+  const schedule = useMemo(
+    () => (eventInfo ? computeOfficialTournamentSchedule({ eventInfo, categories, brackets, teams }) : null),
+    [eventInfo, categories, brackets, teams],
+  );
 
   const [selectedCategoryId, setSelectedCategoryId] = useState('');
   const [activeTab, setActiveTab] = useState('teams');
@@ -234,6 +239,8 @@ function Panel({ user, tournaments, loadList }) {
   });
 
   const updateCourt = (matchId, court, matchCategoryId) => attempt(() => t.saveCourt(matchCategoryId || activeCategoryId, matchId, court));
+
+  const changePlannedCourt = changes => attempt(() => t.savePlannedCourts(changes));
 
   const resetBracket = categoryId => {
     const id = categoryId || activeCategoryId;
@@ -391,6 +398,8 @@ function Panel({ user, tournaments, loadList }) {
               isReadOnly={!can(user, 'manageMatches')}
               canDraw={can(user, 'drawBracket')}
               shareSlug={t.meta?.published ? t.meta.slug : null}
+              schedule={schedule}
+              onChangePlannedCourt={can(user, 'manageMatches') ? changePlannedCourt : null}
             />
           )}
           {eventInfo && activeTab === 'schedule' && (
@@ -401,6 +410,7 @@ function Panel({ user, tournaments, loadList }) {
               eventInfo={eventInfo}
               setEventInfo={setEventInfo}
               isReadOnly={!can(user, 'manageSchedule')}
+              onChangePlannedCourt={can(user, 'manageMatches') ? changePlannedCourt : null}
             />
           )}
           {eventInfo && activeTab === 'standings' && (

@@ -51,10 +51,11 @@ function TournamentPage({ slug, data, isLive, reload }) {
   const category = categories.find(c => c.id === categoryId) || firstDrawn || categories[0];
   const openCategories = categories.filter(c => !brackets[c.id]);
 
-  const games = useMemo(
-    () => computeOfficialTournamentSchedule({ eventInfo, categories, brackets, teams }).scheduledMatches.filter(m => m.realMatchId),
+  const schedule = useMemo(
+    () => computeOfficialTournamentSchedule({ eventInfo, categories, brackets, teams }),
     [eventInfo, categories, brackets, teams],
   );
+  const games = useMemo(() => schedule.scheduledMatches.filter(m => m.realMatchId), [schedule]);
 
   const chooseTab = id => { setTab(id); writeParams({ aba: id }); };
   const chooseCategory = id => { setCategoryId(id); writeParams({ categoria: id }); };
@@ -137,7 +138,7 @@ function TournamentPage({ slug, data, isLive, reload }) {
 
         {tab === 'jogos' && <Games games={visibleGames} showCategory={Boolean(q)} emptyText={q ? 'Nenhum jogo encontrado para essa busca.' : 'A chave desta categoria ainda não foi sorteada.'} />}
         {tab === 'chave' && (brackets[category?.id]
-          ? <TournamentBracket bracket={brackets[category.id]} category={category} selectedCategoryId={category.id} courts={eventInfo.courts} isReadOnly isPublic shareSlug={slug} />
+          ? <TournamentBracket bracket={brackets[category.id]} category={category} selectedCategoryId={category.id} courts={eventInfo.courts} isReadOnly isPublic shareSlug={slug} schedule={schedule} />
           : <Empty text="A chave desta categoria ainda não foi sorteada." />)}
         {tab === 'duplas' && <Teams teams={visibleTeams} categories={categories} showCategory={Boolean(q)} />}
         {tab === 'podio' && <Podium bracket={brackets[category?.id]} />}
@@ -173,7 +174,7 @@ function Games({ games, showCategory, emptyText }) {
   return days.map(day => (
     <section key={day.dayId} className="space-y-2">
       <h2 className="text-sm font-bold text-slate-300">{day.dayName}{day.dayDate ? ` • ${formatDatePt(day.dayDate)}` : ''}</h2>
-      <p className="text-[11px] text-slate-500">Horários previstos; podem mudar conforme o andamento dos jogos.</p>
+      <p className="text-[11px] text-slate-500">Horários marcados. Chegue antes: atrasos nas quadras podem empurrar os jogos.</p>
       <ul className="grid gap-2 md:grid-cols-2">
         {games.filter(g => g.dayId === day.dayId).map(g => <Game key={`${g.categoryId}/${g.id}`} game={g} showCategory={showCategory} />)}
       </ul>

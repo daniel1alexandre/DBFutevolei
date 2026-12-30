@@ -1,5 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { getMatchSlotSourceLabel } from '../utils/doubleEliminationEngine';
+import { formatDatePt } from '../utils/scheduleEngine';
+import PlannedCourt from './PlannedCourt';
 import {
   GitBranch,
   Trophy,
@@ -38,7 +40,9 @@ export default function TournamentBracket({
   isReadOnly = false,
   canDraw = false,
   isPublic = false,
-  shareSlug = null
+  shareSlug = null,
+  schedule = null, // programação oficial: dia, horário e quadra de cada jogo
+  onChangePlannedCourt = null
 }) {
   const [activeBracketView, setActiveBracketView] = useState('ALL'); // 'ALL', 'WINNERS', 'LOSERS', 'FINAL'
   const [copiedShare, setCopiedShare] = useState(false);
@@ -169,6 +173,7 @@ export default function TournamentBracket({
     const match = matches[matchId];
     if (!match) return null;
 
+    const slot = schedule?.matchesById[`${category.id}/${match.id}`];
     const t1 = match.team1;
     const t2 = match.team2;
     const isCompleted = match.status === 'COMPLETED';
@@ -271,6 +276,14 @@ export default function TournamentBracket({
             </span>
           )}
         </div>
+
+        {slot && (
+          <div className="flex flex-wrap items-center gap-1.5 mb-1.5 text-xs font-bold text-amber-300">
+            <Clock className="w-3.5 h-3.5 flex-shrink-0" />
+            <span>{formatDatePt(slot.playDate) || slot.dayName} • {slot.timeFormatted} •</span>
+            <PlannedCourt match={slot} matches={schedule.scheduledMatches} courts={schedule.activeCourts} onChange={onChangePlannedCourt} />
+          </div>
+        )}
 
         {/* Bye Informative Banner */}
         {isBye && (

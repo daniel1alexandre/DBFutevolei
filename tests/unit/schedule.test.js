@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateDoubleEliminationBracket, updateMatchScore } from '../../src/utils/doubleEliminationEngine.js';
-import { computeOfficialTournamentSchedule, findAthleteConflicts } from '../../src/utils/scheduleEngine.js';
+import { computeOfficialTournamentSchedule, findAthleteConflicts, findCourtOccupants } from '../../src/utils/scheduleEngine.js';
 
 const teams = (cat, n) => Array.from({ length: n }, (_, i) => ({ id: `${cat}-${i}`, categoryId: cat, displayName: `${cat} ${i}` }));
 
@@ -26,15 +26,50 @@ test('com o torneio em andamento, a repescagem continua depois dos jogos de que 
   const eventInfo = { date: '2027-01-10', courts: [1, 2, 3, 4].map(i => ({ id: `q${i}`, name: `Q${i}` })) };
   for (const n of [6, 8, 13, 16, 27, 32]) for (let i = 0; i < 3; i++) {
     let b = generateDoubleEliminationBracket(teams('a', n), cat);
+    let marked;
     for (let m, step = i; (m = Object.values(b.matches).find(x => x.status === 'READY')); step++) {
       b = updateMatchScore(b, m.id, ...((step * 7 + i) % 3 ? [18, 9] : [9, 18]));
       const { scheduledMatches, matchesById } = computeOfficialTournamentSchedule({ eventInfo, categories: [cat], brackets: { a: b }, teams: teams('a', n) });
       assert.equal(scheduledMatches.length, 2 * n - 2);
+      const times = Object.fromEntries(scheduledMatches.map(x => [x.id, `${x.dayId} ${x.timeFormatted} ${x.courtName}`]));
+      assert.deepEqual(times, marked ??= times, 'o horário marcado não muda durante o torneio');
       for (const x of scheduledMatches) for (const dep of x.dependsOn) {
         assert.ok(matchesById[`a/${dep}`].slotEndMins <= x.slotStartMins, `${n} duplas: ${x.id} antes de ${dep}`);
       }
     }
   }
+});
+
+test('jogo depois da meia-noite mostra a data do dia seguinte', () => {
+  const cat = { id: 'a', name: 'A' };
+  const eventInfo = { date: '2027-01-31', courts: [{ id: 'q', name: 'Q' }], scheduleConfig: { startTime: '22:00' } };
+  const { matchesById } = computeOfficialTournamentSchedule({ eventInfo, categories: [cat], brackets: { a: generateDoubleEliminationBracket(teams('a', 8), cat) }, teams: teams('a', 8) });
+  assert.equal(matchesById['a/W-R1-M1'].playDate, '2027-01-31');
+  assert.equal(matchesById['a/GF-M1'].playDate, '2027-02-01');
+});
+
+test('trocar a quadra marcada mantém os horários e avisa quando dois jogos coincidem', () => {
+  const cat = { id: 'a', name: 'A' };
+  const eventInfo = { date: '2027-01-10', courts: ['q1', 'q2'].map(id => ({ id, name: id })) };
+  const compute = b => computeOfficialTournamentSchedule({ eventInfo, categories: [cat], brackets: { a: b }, teams: teams('a', 8) });
+  const plan = (b, id, plannedCourtId) => ({ ...b, matches: { ...b.matches, [id]: { ...b.matches[id], plannedCourtId } } });
+  const times = x => x.scheduledMatches.map(m => `${m.id} ${m.slotStartMins}`).sort();
+  const b = generateDoubleEliminationBracket(teams('a', 8), cat);
+  const before = compute(b);
+  const [m1, m2] = ['W-R1-M1', 'W-R1-M2'].map(id => before.matchesById[`a/${id}`]);
+  assert.deepEqual([m1.court.id, m2.court.id, m1.slotStartMins], ['q1', 'q2', m2.slotStartMins]);
+  assert.deepEqual(findCourtOccupants(before.scheduledMatches, m1, 'q2'), [m2]);
+
+  const clash = compute(plan(b, 'W-R1-M1', 'q2'));
+  assert.equal(clash.matchesById['a/W-R1-M1'].courtClash.id, 'W-R1-M2');
+  const swapped = plan(plan(b, 'W-R1-M1', 'q2'), 'W-R1-M2', 'q1');
+  const after = compute(swapped);
+  assert.deepEqual([after.matchesById['a/W-R1-M1'].courtName, after.matchesById['a/W-R1-M2'].courtName], ['q2', 'q1']);
+  assert.ok(after.scheduledMatches.every(m => !m.courtClash));
+  assert.deepEqual(times(after), times(before));
+  // lançar resultado não desfaz a troca, e quadra desativada volta ao cálculo automático
+  assert.equal(compute(updateMatchScore(swapped, 'W-R1-M3', 18, 5)).matchesById['a/W-R1-M1'].courtName, 'q2');
+  assert.equal(compute(plan(b, 'W-R1-M1', 'fechada')).matchesById['a/W-R1-M1'].courtName, 'q1');
 });
 
 const pair = (id, categoryId, a, b) => ({ id, categoryId, displayName: id, player1: a, player2: b });

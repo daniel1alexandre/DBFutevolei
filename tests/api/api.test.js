@@ -100,6 +100,15 @@ test('sorteio, placares simultâneos, quadra e privacidade', async () => {
 
   // Mesmo código de jogo em categorias diferentes, na mesma quadra
   ok(await call('POST', T('/brackets/cat-bronze/matches/W-R1-M1/court'), { court: 'Quadra 1' }, mesario));
+  // Quadra marcada: troca entre categorias numa gravação só, e nada muda se um dos jogos não existir
+  const plan = (matchId, courtId, categoryId = 'cat-bronze') => ({ categoryId, matchId, courtId });
+  const planned = ok(await call('POST', T('/planned-courts'), { changes: [plan('W-R2-M1', 'court-2'), plan('W-R1-M2', 'court-1', 'cat-kids')] }, mesario)).brackets;
+  assert.equal(planned['cat-bronze'].matches['W-R2-M1'].plannedCourtId, 'court-2');
+  assert.equal(planned['cat-kids'].matches['W-R1-M2'].plannedCourtId, 'court-1');
+  assert.equal((await call('POST', T('/planned-courts'), { changes: [plan('W-R2-M1', 'court-3'), plan('NADA', 'court-1')] }, mesario)).status, 404);
+  assert.equal((await call('POST', T('/planned-courts'), { changes: [plan('W-R2-M1', 'court-3')] }, caixa)).status, 403);
+  assert.equal((await call('POST', T('/planned-courts'), { changes: 'x' }, mesario)).status, 400);
+  assert.equal(ok(await call('GET', T(''))).brackets.find(b => b.id === 'cat-bronze').data.matches['W-R2-M1'].plannedCourtId, 'court-2');
   assert.equal((await call('POST', T('/brackets/cat-kids/matches/W-R1-M1/court'), { court: 'Quadra 1' }, mesario)).status, 422);
 
   const score = m => call('POST', T(`/brackets/cat-bronze/matches/${m}/score`), { score1: 18, score2: 10 }, mesario);
