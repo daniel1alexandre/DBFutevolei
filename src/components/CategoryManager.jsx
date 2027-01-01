@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Layers, Plus, Edit2, Trash2, CheckCircle2, DollarSign, Users, Award, ListPlus } from 'lucide-react';
-import { UNLIMITED_TEAMS, getMaxTeams, getMissingDefaultCategories, repriceCategory } from '../types/tournament';
+import GeneralFees from './GeneralFees';
+import { UNLIMITED_TEAMS, getGeneralFees, getMaxTeams, getMissingDefaultCategories, hasOwnFee, parseFee, repriceCategory } from '../types/tournament';
 
 export default function CategoryManager({ 
   categories, 
@@ -30,9 +31,11 @@ export default function CategoryManager({
     setsToWin: 1,
     twoPointDifference: true,
     color: '#F59E0B',
+    customFee: false,
   });
 
-  const missingDefaults = getMissingDefaultCategories(categories);
+  const general = getGeneralFees(categories);
+  const missingDefaults = getMissingDefaultCategories(categories).map(c => (general ? { ...c, ...general, customFee: false } : c));
 
   const handleAddDefaults = () => {
     setCategories([...categories, ...missingDefaults]);
@@ -45,14 +48,15 @@ export default function CategoryManager({
       name: '',
       shortName: '',
       description: '',
-      entryFee: 70,
-      secondCategoryFee: 50,
+      entryFee: general?.entryFee ?? 70,
+      secondCategoryFee: general ? general.secondCategoryFee ?? '' : 50,
       maxTeams: 16,
       unlimited: false,
       pointsToWin: 18,
       setsToWin: 1,
       twoPointDifference: true,
       color: '#F59E0B',
+      customFee: false,
     });
     setIsModalOpen(true);
   };
@@ -71,6 +75,7 @@ export default function CategoryManager({
       setsToWin: cat.setsToWin || 1,
       twoPointDifference: cat.twoPointDifference ?? true,
       color: cat.color || '#F59E0B',
+      customFee: hasOwnFee(cat, general),
     });
     setApplyToPending(true);
     setIsModalOpen(true);
@@ -81,9 +86,7 @@ export default function CategoryManager({
     ...fields,
     maxTeams: unlimited ? UNLIMITED_TEAMS : Number(formData.maxTeams) || 16,
     entryFee: Number(formData.entryFee || 0),
-    secondCategoryFee: formData.secondCategoryFee !== '' && formData.secondCategoryFee !== null && !isNaN(formData.secondCategoryFee)
-      ? Number(formData.secondCategoryFee)
-      : null,
+    secondCategoryFee: parseFee(formData.secondCategoryFee),
   };
 
   const enrolledCount = editingCategory ? teams.filter(t => t.categoryId === editingCategory.id).length : 0;
@@ -183,6 +186,17 @@ export default function CategoryManager({
           </div>
         )}
       </div>
+
+      {categories.length > 0 && (
+        <GeneralFees
+          categories={categories}
+          setCategories={setCategories}
+          teams={teams}
+          setTeams={setTeams}
+          canFinancial={canFinancial}
+          isReadOnly={isReadOnly}
+        />
+      )}
 
       {/* Grid of Categories or Empty State */}
       {categories.length === 0 ? (
@@ -293,6 +307,7 @@ export default function CategoryManager({
                       <span className="text-amber-400 ml-1.5 font-semibold">• 2ª Cat: R$ {cat.secondCategoryFee}</span>
                     ) : null}
                   </p>
+                  {hasOwnFee(cat, general) && <span className="inline-block mt-1 px-1.5 py-0.5 rounded bg-purple-500/20 text-purple-200 text-[10px] font-bold">Valor próprio</span>}
                 </div>
 
                 <div>
@@ -352,6 +367,21 @@ export default function CategoryManager({
                 />
               </div>
 
+              {general && (
+                <label className="flex items-start gap-2 p-3 rounded-xl bg-slate-950 border border-slate-700 text-xs text-slate-200 cursor-pointer">
+                  <input
+                    type="checkbox"
+                    className="mt-0.5 accent-purple-500"
+                    checked={!formData.customFee}
+                    onChange={(e) => setFormData({ ...formData, customFee: !e.target.checked, ...(e.target.checked && { entryFee: general.entryFee, secondCategoryFee: general.secondCategoryFee ?? '' }) })}
+                  />
+                  <span>
+                    Usar o valor geral do torneio (R$ {general.entryFee} por atleta{general.secondCategoryFee !== null && `, 2ª categoria R$ ${general.secondCategoryFee}`})
+                    <span className="block text-[11px] text-slate-400 mt-0.5">Desmarque para dar um valor só desta categoria.</span>
+                  </span>
+                </label>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div className="sm:col-span-1">
                   <label className="block text-xs font-semibold text-slate-300 mb-1">Sigla / Código</label>
@@ -373,9 +403,10 @@ export default function CategoryManager({
                     min="0"
                     step="any"
                     required
+                    disabled={Boolean(general) && !formData.customFee}
                     value={formData.entryFee}
                     onChange={(e) => setFormData({ ...formData, entryFee: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-emerald-400 font-bold focus:outline-none focus:border-purple-500"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-emerald-400 font-bold focus:outline-none focus:border-purple-500 disabled:opacity-60"
                   />
                   <span className="text-[10px] text-slate-500 block mt-0.5">
                     Dupla: R$ {(Number(formData.entryFee) || 0) * 2}
@@ -391,9 +422,10 @@ export default function CategoryManager({
                     min="0"
                     step="any"
                     placeholder="Opcional"
+                    disabled={Boolean(general) && !formData.customFee}
                     value={formData.secondCategoryFee ?? ''}
                     onChange={(e) => setFormData({ ...formData, secondCategoryFee: e.target.value })}
-                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-amber-400 font-bold focus:outline-none focus:border-purple-500"
+                    className="w-full px-3 py-2 rounded-xl bg-slate-950 border border-slate-700 text-sm text-amber-400 font-bold focus:outline-none focus:border-purple-500 disabled:opacity-60"
                   />
                   <span className="text-[10px] text-slate-500 block mt-0.5">
                     Desconto 2ª inscrição

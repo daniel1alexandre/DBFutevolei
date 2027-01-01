@@ -253,6 +253,44 @@ export function getSecondCategoryFee(category) {
   return fee === undefined || fee === null || fee === '' || entryFee <= 0 ? null : Math.min(Number(fee), entryFee);
 }
 
+export const parseFee = value => (value === '' || value === null || value === undefined || Number.isNaN(Number(value)) ? null : Number(value));
+
+const sameFees = (a, b) => getEntryFee(a) === getEntryFee(b) && parseFee(a.secondCategoryFee) === parseFee(b.secondCategoryFee);
+
+/**
+ * Valor geral das inscrições: o das categorias sem valor próprio (customFee false).
+ * Em torneios que nunca usaram o valor geral, é o valor mais comum entre as categorias.
+ */
+export function getGeneralFees(categories) {
+  const following = categories.filter(c => c.customFee === false);
+  const list = following.length > 0 ? following : categories.filter(c => c.customFee !== true);
+  const votes = c => list.filter(x => sameFees(x, c)).length;
+  const best = list.reduce((top, c) => (top && votes(top) >= votes(c) ? top : c), null);
+  return best && { entryFee: getEntryFee(best), secondCategoryFee: parseFee(best.secondCategoryFee) };
+}
+
+export const hasOwnFee = (category, general) => category.customFee ?? Boolean(general && !sameFees(category, general));
+
+// Leva o valor geral às categorias sem valor próprio e às escolhidas em includeIds; as outras ficam com o valor próprio
+export function applyGeneralFees({ categories, teams, fees, includeIds = [], repricePending = false }) {
+  const general = getGeneralFees(categories);
+  const result = { categories: [], teams, changedCount: 0, coveredCount: 0, repricedCount: 0 };
+  for (const before of categories) {
+    const isCovered = !hasOwnFee(before, general) || includeIds.includes(before.id);
+    const after = isCovered ? { ...before, ...fees, customFee: false } : { ...before, customFee: true };
+    result.categories.push(after);
+    if (!isCovered) continue;
+    result.coveredCount++;
+    if (before.customFee === true || !sameFees(before, after)) result.changedCount++;
+    if (repricePending) {
+      const repriced = repriceCategory(result.teams, before, after);
+      result.teams = repriced.teams;
+      result.repricedCount += repriced.count;
+    }
+  }
+  return result;
+}
+
 export function getTeamPaymentStatus(status1, status2) {
   if (status1 === 'EXEMPT' && status2 === 'EXEMPT') return 'EXEMPT';
   const settled = s => s === 'PAID_FULL' || s === 'EXEMPT';

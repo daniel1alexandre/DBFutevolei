@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getAthletePayment, getSecondCategoryFee, getTeamPaymentStatus, withAthleteStatus, getAthleteFormError, getMaxTeams, repriceCategory } from '../../src/types/tournament.js';
+import { getAthletePayment, getSecondCategoryFee, getTeamPaymentStatus, withAthleteStatus, getAthleteFormError, getMaxTeams, applyGeneralFees, getGeneralFees, hasOwnFee, repriceCategory } from '../../src/types/tournament.js';
 import { athleteFee, buildRegistration } from '../../worker/registration.js';
 
 const team = payment => ({ player1: { name: 'Ana', payment }, player2: { name: 'Bia' } });
@@ -69,4 +69,26 @@ test('ficha do atleta: nome completo, apelido, WhatsApp com DDD e camisa', () =>
   for (const [missing, text] of [[{ name: 'Rafael ' }, /nome completo/], [{ nickname: '  ' }, /apelido/], [{ phone: '98765-4321' }, /WhatsApp/], [{ shirtSize: '' }, /camisa/]]) {
     assert.match(getAthleteFormError({ ...ok, ...missing }, 2), text);
   }
+});
+test('valor geral vale para todas as categorias, menos as que têm valor próprio', () => {
+  const cats = [{ id: 'm', entryFee: 70, secondCategoryFee: 40 }, { id: 'f', entryFee: 60, secondCategoryFee: 40 }, { id: 'x', entryFee: 60, secondCategoryFee: 40 }];
+  const general = getGeneralFees(cats);
+  assert.deepEqual(general, { entryFee: 60, secondCategoryFee: 40 });
+  assert.deepEqual(cats.map(c => hasOwnFee(c, general)), [true, false, false]);
+
+  const pl = (status, fee) => ({ name: 'x', payment: { status, fee, amount: status === 'PAID_FULL' ? fee : 0 } });
+  const teams = cats.map(c => ({ id: c.id, categoryId: c.id, player1: pl('PENDING', c.entryFee), player2: pl('PAID_FULL', c.entryFee) }));
+  const fees = { entryFee: 80, secondCategoryFee: null };
+  const all = applyGeneralFees({ categories: cats, teams, fees, includeIds: ['m'], repricePending: true });
+  assert.deepEqual(all.categories.map(c => [c.entryFee, c.secondCategoryFee, c.customFee]), Array(3).fill([80, null, false]));
+  assert.deepEqual(all.teams.map(t => [t.player1.payment.fee, t.player2.payment.fee]), [[80, 70], [80, 60], [80, 60]]);
+  assert.equal(all.repricedCount, 3);
+
+  const some = applyGeneralFees({ categories: cats, teams, fees });
+  assert.deepEqual(some.categories.map(c => [c.entryFee, c.customFee]), [[70, true], [80, false], [80, false]]);
+  assert.equal(some.teams, teams);
+  // Valor próprio continua próprio mesmo quando o geral passa a ser igual a ele
+  const equal = applyGeneralFees({ categories: some.categories, teams, fees: { entryFee: 70, secondCategoryFee: 40 } });
+  assert.deepEqual(equal.categories.map(c => hasOwnFee(c, getGeneralFees(equal.categories))), [true, false, false]);
+  assert.equal(getGeneralFees([{ id: 'a', entryFee: 50, customFee: true }]), null);
 });
