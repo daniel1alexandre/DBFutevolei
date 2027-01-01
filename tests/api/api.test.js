@@ -109,6 +109,19 @@ test('sorteio, placares simultâneos, quadra e privacidade', async () => {
   assert.equal((await call('POST', T('/planned-courts'), { changes: [plan('W-R2-M1', 'court-3')] }, caixa)).status, 403);
   assert.equal((await call('POST', T('/planned-courts'), { changes: 'x' }, mesario)).status, 400);
   assert.equal(ok(await call('GET', T(''))).brackets.find(b => b.id === 'cat-bronze').data.matches['W-R2-M1'].plannedCourtId, 'court-2');
+  const timed = { ...plan('W-R2-M1', 'court-3'), dayId: 'day-1', start: 600 };
+  ok(await call('POST', T('/planned-courts'), { changes: [timed] }, mesario));
+  const bronze = async () => ok(await call('GET', T(''))).brackets.find(b => b.id === 'cat-bronze').data.matches;
+  assert.equal((await bronze())['W-R2-M1'].plannedStart, 600);
+  // trocar só a quadra mantém o horário escolhido
+  ok(await call('POST', T('/planned-courts'), { changes: [plan('W-R2-M1', 'court-1')] }, mesario));
+  assert.equal((await bronze())['W-R2-M1'].plannedStart, 600);
+  for (const bad of [{ ...timed, start: -1 }, { ...timed, start: '600' }, { ...timed, dayId: undefined }]) {
+    assert.equal((await call('POST', T('/planned-courts'), { changes: [bad] }, mesario)).status, 400);
+  }
+  assert.equal((await call('POST', T('/planned-courts'), { reset: true }, caixa)).status, 403);
+  ok(await call('POST', T('/planned-courts'), { reset: true }, mesario));
+  assert.ok(!/planned/.test(JSON.stringify(await bronze())));
   assert.equal((await call('POST', T('/brackets/cat-kids/matches/W-R1-M1/court'), { court: 'Quadra 1' }, mesario)).status, 422);
 
   const score = m => call('POST', T(`/brackets/cat-bronze/matches/${m}/score`), { score1: 18, score2: 10 }, mesario);

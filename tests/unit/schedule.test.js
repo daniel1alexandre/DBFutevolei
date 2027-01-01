@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateDoubleEliminationBracket, updateMatchScore } from '../../src/utils/doubleEliminationEngine.js';
-import { computeOfficialTournamentSchedule, findAthleteConflicts, findCourtOccupants } from '../../src/utils/scheduleEngine.js';
+import { computeOfficialTournamentSchedule, findAthleteConflicts, findCourtOccupants, planMove } from '../../src/utils/scheduleEngine.js';
 
 const teams = (cat, n) => Array.from({ length: n }, (_, i) => ({ id: `${cat}-${i}`, categoryId: cat, displayName: `${cat} ${i}` }));
 
@@ -70,6 +70,55 @@ test('trocar a quadra marcada mantém os horários e avisa quando dois jogos coi
   // lançar resultado não desfaz a troca, e quadra desativada volta ao cálculo automático
   assert.equal(compute(updateMatchScore(swapped, 'W-R1-M3', 18, 5)).matchesById['a/W-R1-M1'].courtName, 'q2');
   assert.equal(compute(plan(b, 'W-R1-M1', 'fechada')).matchesById['a/W-R1-M1'].courtName, 'q1');
+});
+
+test('mover um jogo: troca, espaço livre, outro dia e regras', () => {
+  const cats = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
+  const all = [...teams('a', 8), ...teams('b', 4)];
+  const eventInfo = {
+    date: '2027-01-10', courts: ['q1', 'q2'].map(id => ({ id, name: id })),
+    scheduleConfig: { days: [{ id: 'd1', name: 'Dia 1', date: '2027-01-10', startTime: '08:00', categoryIds: ['a'] }, { id: 'd2', name: 'Dia 2', date: '2027-01-11', startTime: '09:00', categoryIds: ['b'] }] },
+  };
+  let bracket = generateDoubleEliminationBracket(teams('a', 8), cats[0]);
+  const compute = () => computeOfficialTournamentSchedule({ eventInfo, categories: cats, brackets: { a: bracket }, teams: all });
+  const plan = (id, target) => { const s = compute(); return planMove(s.scheduledMatches, ['d1', 'd2'], s.matchesById[`a/${id}`], target); };
+  const apply = ({ changes }) => {
+    bracket = { ...bracket, matches: { ...bracket.matches } };
+    for (const c of changes) bracket.matches[c.matchId] = { ...bracket.matches[c.matchId], plannedCourtId: c.courtId, plannedDayId: c.dayId, plannedStart: c.start };
+  };
+  const at = id => { const m = compute().matchesById[`a/${id}`]; return [m.dayId, m.slotStartMins, m.court.id]; };
+  const place = id => { const [dayId, start, courtId] = at(id); return { dayId, start, courtId }; };
+  const before = compute();
+
+  // Trocar com outro jogo inverte os dois e não mexe no resto
+  const [first, fourth] = [at('W-R1-M1'), at('W-R1-M4')];
+  const swap = plan('W-R1-M1', place('W-R1-M4'));
+  assert.equal(swap.swapped.id, 'W-R1-M4');
+  apply(swap);
+  assert.deepEqual([at('W-R1-M1'), at('W-R1-M4')], [fourth, first]);
+  const after = compute();
+  for (const m of before.scheduledMatches.filter(x => !['W-R1-M1', 'W-R1-M4'].includes(x.id) && x.realMatchId)) assert.equal(after.matchesById[`a/${m.id}`].slotStartMins, m.slotStartMins);
+  assert.deepEqual(after.scheduledMatches.map(m => m.matchOrder), after.scheduledMatches.map((_, i) => i + 1));
+  const d1 = after.scheduledMatches.filter(m => m.dayId === 'd1').map(m => m.slotStartMins);
+  assert.deepEqual(d1, [...d1].sort((x, y) => x - y));
+
+  // Ninguém joga antes do jogo que define as duplas
+  assert.match(plan('GF-M1', place('W-R1-M2')).problem, /precisa começar depois/);
+  const late = compute().scheduleResult.daysResults[0].dayStats.dayEndTime;
+  assert.ok(late);
+  assert.match(plan('W-R1-M2', { dayId: 'd2', start: 1200, courtId: 'q1' }).problem, /precisa começar depois/);
+
+  // Espaço de categoria sem sorteio fica reservado; espaço livre de outro dia serve para a final
+  assert.match(plan('GF-M1', { dayId: 'd2', start: 540, courtId: 'q1' }).problem, /reservado para B/);
+  apply(plan('GF-M1', { dayId: 'd2', start: 1200, courtId: 'q2' }));
+  const final = compute().matchesById['a/GF-M1'];
+  assert.deepEqual([final.dayName, final.playDate, final.timeFormatted, final.slotEndTime, final.gameStartTime, final.gameEndTime], ['Dia 2', '2027-01-11', '20:00', '20:33', '20:05', '20:30']);
+
+  // Jogo encerrado não sai do lugar, e lançar placar não desfaz as mudanças
+  bracket = updateMatchScore(bracket, 'W-R1-M2', 18, 5);
+  assert.match(plan('W-R1-M3', place('W-R1-M2')).problem, /já terminou/);
+  assert.deepEqual(at('GF-M1'), ['d2', 1200, 'q2']);
+  assert.deepEqual(plan('W-R1-M3', place('W-R1-M3')), { changes: [] });
 });
 
 const pair = (id, categoryId, a, b) => ({ id, categoryId, displayName: id, player1: a, player2: b });

@@ -138,10 +138,11 @@ export function useTournament(id, user, onError) {
     return result.data;
   }, [flush, update]);
 
-  const savePlannedCourts = useCallback(async changes => {
+  const savePlannedCourts = useCallback(async body => {
     await flush();
-    const { brackets } = await api('POST', `/admin/api/tournaments/${currentId.current}/planned-courts`, { changes });
+    const { brackets } = await api('POST', `/admin/api/tournaments/${currentId.current}/planned-courts`, body);
     update({ brackets: { ...local.current.brackets, ...brackets } });
+    return true;
   }, [flush, update]);
 
   return {

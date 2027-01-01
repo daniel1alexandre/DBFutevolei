@@ -140,10 +140,7 @@ export function buildDaySchedule({
       }
 
       const s = bestReadyTime;
-      // Quadra trocada à mão: vale no lugar da calculada, sem mexer no horário
-      const planned = activeCourts.findIndex(c => c.id === item.plannedCourtId);
-      const shownCourt = planned === -1 ? bestCourt : planned;
-      const co = activeCourts[shownCourt] || { id: `court-${bestCourt + 1}`, name: `Quadra ${bestCourt + 1}` };
+      const co = activeCourts[bestCourt] || { id: `court-${bestCourt + 1}`, name: `Quadra ${bestCourt + 1}` };
 
       const matchObj = {
         ...item,
@@ -151,9 +148,9 @@ export function buildDaySchedule({
         dayName: dayInfo.name,
         dayDate: dayInfo.date,
         playDate: addDays(dayInfo.date, Math.floor(s / 1440)), // jogo que passa da meia-noite
-        courtIndex: shownCourt,
+        courtIndex: bestCourt,
         court: co,
-        courtName: co.name || `Quadra ${shownCourt + 1}`,
+        courtName: co.name || `Quadra ${bestCourt + 1}`,
         slotStartMins: s,
         slotEndMins: s + slot,
         timeFormatted: minutesToTime(s),
@@ -237,6 +234,111 @@ export function findCourtOccupants(matches, match, courtId) {
     && m.slotStartMins < match.slotEndMins && match.slotStartMins < m.slotEndMins);
 }
 
+// O número se repete entre categorias, então o nome do jogo leva a categoria junto
+export const gameLabel = m => `#${m.matchNumber} (${m.category.shortName || m.category.name})`;
+
+/**
+ * O que muda ao levar um jogo para outro dia, horário e quadra. Sobre outro jogo, os dois trocam de lugar.
+ * Devolve { changes, swapped } ou { problem } quando a mudança não é possível.
+ */
+export function planMove(matches, dayIds, match, target) {
+  const slot = match.slotEndMins - match.slotStartMins;
+  if (!Number.isInteger(target.start) || target.start < 0) return { problem: 'Horário inválido.' };
+  if (match.dayId === target.dayId && match.slotStartMins === target.start && match.court.id === target.courtId) return { changes: [] };
+
+  const overlaps = (a, b) => a.dayId === b.dayId && a.courtId === b.courtId && a.start < b.end && b.start < a.end;
+  const placeOf = m => ({ dayId: m.dayId, courtId: m.court.id, start: m.slotStartMins, end: m.slotEndMins });
+  const destination = { ...target, end: target.start + slot };
+  const occupants = matches.filter(m => m !== match && overlaps(placeOf(m), destination));
+  if (occupants.length > 1) return { problem: 'Esse espaço encosta em mais de um jogo. Escolha outro horário.' };
+  const [swapped] = occupants;
+  if (swapped && !swapped.realMatchId) return { problem: `Esse espaço está reservado para ${swapped.category.name}, que ainda não foi sorteada.` };
+  if (swapped?.status === 'COMPLETED') return { problem: `O jogo ${gameLabel(swapped)}, que está nesse lugar, já terminou.` };
+  if (swapped?.assignedCourt) return { problem: `O jogo ${gameLabel(swapped)}, que está nesse lugar, já foi chamado para a quadra.` };
+
+  // Ao trocar, o jogo assume o horário exato do outro
+  const moved = new Map([[match, swapped ? placeOf(swapped) : destination]]);
+  if (swapped) moved.set(swapped, placeOf(match));
+  const after = m => moved.get(m) || placeOf(m);
+  const when = (place, key) => dayIds.indexOf(place.dayId) * 100000 + place[key];
+
+  for (const m of moved.keys()) {
+    const clash = matches.find(x => x !== m && overlaps(after(x), after(m)));
+    if (clash) return { problem: `A quadra já tem o jogo ${clash.realMatchId ? gameLabel(clash) : `de ${clash.category.name}`} nesse horário.` };
+    for (const other of matches) {
+      if (other.categoryId !== m.categoryId || !other.realMatchId) continue;
+      const [first, second] = m.dependsOn.includes(other.id) ? [other, m] : other.dependsOn.includes(m.id) ? [m, other] : [];
+      if (first && when(after(first), 'end') > when(after(second), 'start')) {
+        return { problem: `O jogo #${second.matchNumber} precisa começar depois do jogo #${first.matchNumber}, que define quem joga.` };
+      }
+    }
+  }
+  return {
+    swapped,
+    changes: [...moved].map(([m, p]) => ({ categoryId: m.categoryId, matchId: m.id, dayId: p.dayId, start: p.start, courtId: p.courtId })),
+  };
+}
+
+// Jogos que a organização mudou de dia, horário ou quadra: valem no lugar do cálculo automático, sem empurrar os outros
+function applyManualMoves(daysResults, activeCourts) {
+  const all = daysResults.flatMap(d => d.scheduledMatches);
+  if (!all.some(m => m.plannedCourtId || m.plannedDayId)) return;
+  for (const m of all) {
+    const courtIndex = activeCourts.findIndex(c => c.id === m.plannedCourtId);
+    if (courtIndex !== -1) {
+      const court = activeCourts[courtIndex];
+      Object.assign(m, { court, courtIndex, courtName: court.name || `Quadra ${courtIndex + 1}`, isMoved: true });
+    }
+    const day = daysResults.find(d => d.day.id === m.plannedDayId)?.day;
+    if (day && Number.isInteger(m.plannedStart)) {
+      const shift = m.plannedStart - m.slotStartMins;
+      const shifted = t => minutesToTime(timeToMinutes(t) + shift + 1440);
+      Object.assign(m, {
+        isMoved: true,
+        dayId: day.id, dayName: day.name, dayDate: day.date,
+        playDate: addDays(day.date, Math.floor(m.plannedStart / 1440)),
+        slotStartMins: m.plannedStart,
+        slotEndMins: m.slotEndMins + shift,
+        timeFormatted: minutesToTime(m.plannedStart),
+        warmupTime: minutesToTime(m.plannedStart),
+        gameStartTime: shifted(m.gameStartTime),
+        gameEndTime: shifted(m.gameEndTime),
+        slotEndTime: minutesToTime(m.slotEndMins + shift),
+      });
+    }
+  }
+
+  let order = 1;
+  for (const result of daysResults) {
+    const list = all.filter(m => m.dayId === result.day.id)
+      .sort((a, b) => a.slotStartMins - b.slotStartMins || a.courtIndex - b.courtIndex);
+    for (const m of list) {
+      m.matchOrder = order++;
+      // Só uma mudança feita à mão pode juntar dois jogos na mesma quadra e horário
+      m.courtClash = m.status === 'COMPLETED' ? null : findCourtOccupants(list, m, m.court.id)[0] || null;
+    }
+    const span = ms => [Math.min(...ms.map(m => m.slotStartMins)), Math.max(...ms.map(m => m.slotEndMins))];
+    result.scheduledMatches = list;
+    result.dayStats = { ...result.dayStats, totalMatches: list.length };
+    if (list.length) {
+      const [from, to] = span(list);
+      Object.assign(result.dayStats, { dayStartTime: minutesToTime(from), dayEndTime: minutesToTime(to), dayDurationHours: ((to - from) / 60).toFixed(1) });
+    }
+    const played = [...new Map(list.map(m => [m.categoryId, m.category])).values()];
+    const known = new Map(result.categorySummaries.map(s => [s.category.id, s]));
+    result.categorySummaries = [
+      ...result.categorySummaries.map(s => s.category),
+      ...played.filter(c => !known.has(c.id)),
+    ].map(category => {
+      const ms = list.filter(m => m.categoryId === category.id);
+      const summary = { delayed: false, delayMinutes: 0, ...known.get(category.id), category, dayId: result.day.id, dayName: result.day.name, dayDate: result.day.date, matchesCount: ms.length };
+      if (!ms.length) return summary;
+      const [from, to] = span(ms);
+      return { ...summary, startTimeFormatted: minutesToTime(from), endTimeFormatted: minutesToTime(to), durationMins: to - from, durationHours: ((to - from) / 60).toFixed(1) };
+    });
+  }
+}
+
 // ─── Multi-Day Scheduling Builder ───────────────────────────────────────────
 export function buildMultiDaySchedule({
   days,
@@ -275,15 +377,12 @@ export function buildMultiDaySchedule({
       dayCategories,
       ...dayRes,
     });
-    allScheduledMatches.push(...dayRes.scheduledMatches);
-    allCategorySummaries.push(...dayRes.categorySummaries);
   });
 
-  // Só uma troca de quadra feita à mão pode juntar dois jogos na mesma quadra e horário
-  if (allScheduledMatches.some(m => m.plannedCourtId)) {
-    for (const m of allScheduledMatches) {
-      m.courtClash = m.status === 'COMPLETED' ? null : findCourtOccupants(allScheduledMatches, m, m.court.id)[0] || null;
-    }
+  applyManualMoves(daysResults, sharedParams.activeCourts);
+  for (const d of daysResults) {
+    allScheduledMatches.push(...d.scheduledMatches);
+    allCategorySummaries.push(...d.categorySummaries);
   }
 
   const totalSlot = Number(sharedParams.matchDuration) + Number(sharedParams.warmupDuration) + Number(sharedParams.courtSwitchDuration);
@@ -357,6 +456,8 @@ export function getCategoryMatches(cat, day, brackets, teams) {
           round: m.round,
           assignedCourt: m.court,
           plannedCourtId: m.plannedCourtId || null,
+          plannedDayId: m.plannedDayId || null,
+          plannedStart: m.plannedStart ?? null,
           team1: m.team1,
           team2: m.team2,
           matchNumber: m.matchNumber,

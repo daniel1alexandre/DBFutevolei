@@ -32,6 +32,7 @@ import {
 } from '../utils/scheduleEngine';
 import { getMaxTeams } from '../types/tournament';
 import PlannedCourt from './PlannedCourt';
+import ScheduleBoard from './ScheduleBoard';
 
 // ─── Atletas com jogos no mesmo horário ─────────────────────────────────────
 function AthleteConflicts({ confirmed, possible, showDay }) {
@@ -297,12 +298,13 @@ function ProgramacaoPrevia({ scheduleResult, eventInfo }) {
 }
 
 // ─── ProgramacaoOficial Card ───────────────────────────────────────────────
-function ProgramacaoOficial({ scheduleResult, eventInfo, categories, courts, onChangePlannedCourt }) {
+function ProgramacaoOficial({ scheduleResult, eventInfo, categories, courts, onChangePlannedCourt, onResetPlanned }) {
   const { daysResults, scheduledMatches, categorySummaries, overallStats } = scheduleResult;
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedDayFilter, setSelectedDayFilter] = useState('ALL');
   const [selectedCategoryFilter, setSelectedCategoryFilter] = useState('ALL');
   const [copiedNotification, setCopiedNotification] = useState(false);
+  const [view, setView] = useState('board');
 
   const filteredMatches = useMemo(() =>
     scheduledMatches.filter(m => {
@@ -321,6 +323,8 @@ function ProgramacaoOficial({ scheduleResult, eventInfo, categories, courts, onC
     }),
     [scheduledMatches, selectedDayFilter, selectedCategoryFilter, searchTerm]
   );
+
+  const shown = useMemo(() => new Set(filteredMatches), [filteredMatches]);
 
   const handlePrint = () => window.print();
 
@@ -357,6 +361,152 @@ function ProgramacaoOficial({ scheduleResult, eventInfo, categories, courts, onC
         <p className="text-xs mt-1">
           {daysResults.map(dr => `${dr.day.name}: ${dr.dayStats.dayStartTime} às ${dr.dayStats.dayEndTime}`).join(' • ')} • {overallStats.totalMatches} partidas
         </p>
+      </div>
+
+      {/* Grade de Horários Table */}
+      <div className="glass-panel p-5 rounded-2xl border border-slate-800 space-y-4">
+        <div className="no-print flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-800/80 pb-3">
+          <div className="flex items-center gap-2">
+            <h3 className="font-bold text-lg text-white font-display flex items-center gap-2">
+              <Calendar className="w-5 h-5 text-amber-400" />
+              Grade Horária &amp; Cronograma
+            </h3>
+            <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-semibold border border-slate-700">
+              {filteredMatches.length} confrontos
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex p-1 rounded-xl bg-slate-950 border border-slate-800" role="group" aria-label="Modo de exibição">
+              {[['board', 'Mini cards'], ['list', 'Lista']].map(([id, label]) => (
+                <button key={id} type="button" onClick={() => setView(id)} aria-pressed={view === id} className={`px-3 py-1 rounded-lg text-xs font-bold ${view === id ? 'bg-amber-500 text-slate-950' : 'text-slate-400 hover:text-white'}`}>{label}</button>
+              ))}
+            </div>
+            <div className="relative">
+              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+              <input
+                type="text"
+                placeholder="Buscar dupla, quadra, dia..."
+                value={searchTerm}
+                onChange={e => setSearchTerm(e.target.value)}
+                className="bg-slate-900 border border-slate-700 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
+              />
+            </div>
+
+            <select
+              value={selectedDayFilter}
+              onChange={e => setSelectedDayFilter(e.target.value)}
+              className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-amber-500 cursor-pointer"
+            >
+              <option value="ALL">Todos os Dias ({daysResults.length})</option>
+              {daysResults.map(dr => (
+                <option key={dr.day.id} value={dr.day.id}>{dr.day.name} {dr.day.date ? `(${formatDatePt(dr.day.date)})` : ''}</option>
+              ))}
+            </select>
+
+            <select
+              value={selectedCategoryFilter}
+              onChange={e => setSelectedCategoryFilter(e.target.value)}
+              className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-amber-500 cursor-pointer"
+            >
+              <option value="ALL">Todas as Categorias</option>
+              {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </select>
+
+            <button
+              onClick={handleCopy}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-xs font-bold transition-all active:scale-95 cursor-pointer"
+            >
+              {copiedNotification ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4 text-emerald-400" />}
+              <span>{copiedNotification ? 'Copiado!' : 'Copiar Grade p/ WhatsApp'}</span>
+            </button>
+
+            <button
+              onClick={handlePrint}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold transition-all active:scale-95 cursor-pointer"
+            >
+              <Printer className="w-4 h-4 text-amber-400" />
+              <span>Imprimir Grade</span>
+            </button>
+          </div>
+        </div>
+
+        {view === 'board' && (
+          <ScheduleBoard
+            daysResults={daysResults}
+            matches={scheduledMatches}
+            courts={courts}
+            dayFilter={selectedDayFilter}
+            isHighlighted={m => shown.has(m)}
+            onMove={onChangePlannedCourt}
+            onReset={onResetPlanned}
+          />
+        )}
+
+        {/* Na impressão sai sempre a lista */}
+        <div className={`overflow-x-auto ${view === 'board' ? 'hidden print:block' : ''}`}>
+          <table className="w-full text-left text-xs">
+            <thead>
+              <tr className="border-b border-slate-800 text-slate-400 font-semibold uppercase tracking-wider text-[11px] bg-slate-950/40">
+                <th className="py-3 px-3">#</th>
+                <th className="py-3 px-3">Dia</th>
+                <th className="py-3 px-3">Horário</th>
+                <th className="py-3 px-3">Quadra</th>
+                <th className="py-3 px-3">Categoria</th>
+                <th className="py-3 px-3">Fase</th>
+                <th className="py-3 px-4">Confronto</th>
+                <th className="py-3 px-3 text-right">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-800/60">
+              {filteredMatches.length === 0 ? (
+                <tr><td colSpan="8" className="py-8 text-center text-slate-500 text-xs">Nenhum jogo encontrado para os filtros selecionados.</td></tr>
+              ) : filteredMatches.map(m => (
+                <tr key={`${m.categoryId}/${m.id}`} className="hover:bg-slate-800/30 transition-colors">
+                  <td className="py-3 px-3 font-mono text-slate-500">{m.matchOrder}</td>
+                  <td className="py-3 px-3 whitespace-nowrap">
+                    <span className="px-2 py-0.5 rounded-lg bg-amber-500/10 text-amber-300 font-bold border border-amber-500/20 text-[10px]">
+                      {m.dayName}
+                    </span>
+                  </td>
+                  <td className="py-3 px-3 font-mono font-bold text-amber-400 whitespace-nowrap">
+                    <div className="flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-amber-500/70" />
+                      <span>{m.timeFormatted}</span>
+                      <span className="text-[10px] text-slate-500 font-normal">({m.gameStartTime} - {m.gameEndTime})</span>
+                    </div>
+                  </td>
+                  <td className="py-3 px-3 whitespace-nowrap">
+                    <PlannedCourt match={m} matches={scheduledMatches} courts={courts} onChange={onChangePlannedCourt} />
+                  </td>
+                  <td className="py-3 px-3 whitespace-nowrap">
+                    <div className="flex items-center gap-1.5">
+                      <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: m.category.color || '#F59E0B' }} />
+                      <span className="font-semibold text-white">{m.category.shortName}</span>
+                    </div>
+                  </td>
+                  <td className="py-3 px-3 text-slate-300 whitespace-nowrap">{m.roundName}</td>
+                  <td className="py-3 px-4 font-semibold text-slate-100">
+                    <div className="flex items-center gap-2">
+                      <span className="text-white">{m.team1Name}</span>
+                      <span className="text-xs text-amber-500/80 font-display">vs</span>
+                      <span className="text-white">{m.team2Name}</span>
+                    </div>
+                  </td>
+                  <td className="py-3 px-3 text-right whitespace-nowrap">
+                    {m.status === 'LIVE' ? (
+                      <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 font-bold border border-rose-500/30 animate-pulse">● Em Andamento</span>
+                    ) : m.status === 'COMPLETED' ? (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30">✓ Encerrado</span>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 font-medium border border-slate-700">A Realizar</span>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       </div>
 
       {/* KPIs */}
@@ -439,134 +589,6 @@ function ProgramacaoOficial({ scheduleResult, eventInfo, categories, courts, onC
           </div>
         ))}
       </div>
-
-      {/* Grade de Horários Table */}
-      <div className="glass-panel p-5 rounded-2xl border border-slate-800 space-y-4">
-        <div className="no-print flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-800/80 pb-3">
-          <div className="flex items-center gap-2">
-            <h3 className="font-bold text-lg text-white font-display flex items-center gap-2">
-              <Calendar className="w-5 h-5 text-amber-400" />
-              Grade Horária &amp; Cronograma
-            </h3>
-            <span className="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-300 font-semibold border border-slate-700">
-              {filteredMatches.length} confrontos
-            </span>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-              <input
-                type="text"
-                placeholder="Buscar dupla, quadra, dia..."
-                value={searchTerm}
-                onChange={e => setSearchTerm(e.target.value)}
-                className="bg-slate-900 border border-slate-700 rounded-xl pl-8 pr-3 py-1.5 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-amber-500"
-              />
-            </div>
-
-            <select
-              value={selectedDayFilter}
-              onChange={e => setSelectedDayFilter(e.target.value)}
-              className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-amber-500 cursor-pointer"
-            >
-              <option value="ALL">Todos os Dias ({daysResults.length})</option>
-              {daysResults.map(dr => (
-                <option key={dr.day.id} value={dr.day.id}>{dr.day.name} {dr.day.date ? `(${formatDatePt(dr.day.date)})` : ''}</option>
-              ))}
-            </select>
-
-            <select
-              value={selectedCategoryFilter}
-              onChange={e => setSelectedCategoryFilter(e.target.value)}
-              className="bg-slate-900 border border-slate-700 rounded-xl px-3 py-1.5 text-xs text-slate-200 focus:outline-none focus:border-amber-500 cursor-pointer"
-            >
-              <option value="ALL">Todas as Categorias</option>
-              {categories.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
-            </select>
-
-            <button
-              onClick={handleCopy}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-600/20 hover:bg-emerald-600/30 text-emerald-300 border border-emerald-500/30 text-xs font-bold transition-all active:scale-95 cursor-pointer"
-            >
-              {copiedNotification ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4 text-emerald-400" />}
-              <span>{copiedNotification ? 'Copiado!' : 'Copiar Grade p/ WhatsApp'}</span>
-            </button>
-
-            <button
-              onClick={handlePrint}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 border border-slate-700 text-xs font-bold transition-all active:scale-95 cursor-pointer"
-            >
-              <Printer className="w-4 h-4 text-amber-400" />
-              <span>Imprimir Grade</span>
-            </button>
-          </div>
-        </div>
-
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead>
-              <tr className="border-b border-slate-800 text-slate-400 font-semibold uppercase tracking-wider text-[11px] bg-slate-950/40">
-                <th className="py-3 px-3">#</th>
-                <th className="py-3 px-3">Dia</th>
-                <th className="py-3 px-3">Horário</th>
-                <th className="py-3 px-3">Quadra</th>
-                <th className="py-3 px-3">Categoria</th>
-                <th className="py-3 px-3">Fase</th>
-                <th className="py-3 px-4">Confronto</th>
-                <th className="py-3 px-3 text-right">Status</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-800/60">
-              {filteredMatches.length === 0 ? (
-                <tr><td colSpan="8" className="py-8 text-center text-slate-500 text-xs">Nenhum jogo encontrado para os filtros selecionados.</td></tr>
-              ) : filteredMatches.map(m => (
-                <tr key={`${m.categoryId}/${m.id}`} className="hover:bg-slate-800/30 transition-colors">
-                  <td className="py-3 px-3 font-mono text-slate-500">{m.matchOrder}</td>
-                  <td className="py-3 px-3 whitespace-nowrap">
-                    <span className="px-2 py-0.5 rounded-lg bg-amber-500/10 text-amber-300 font-bold border border-amber-500/20 text-[10px]">
-                      {m.dayName}
-                    </span>
-                  </td>
-                  <td className="py-3 px-3 font-mono font-bold text-amber-400 whitespace-nowrap">
-                    <div className="flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-amber-500/70" />
-                      <span>{m.timeFormatted}</span>
-                      <span className="text-[10px] text-slate-500 font-normal">({m.gameStartTime} - {m.gameEndTime})</span>
-                    </div>
-                  </td>
-                  <td className="py-3 px-3 whitespace-nowrap">
-                    <PlannedCourt match={m} matches={scheduledMatches} courts={courts} onChange={onChangePlannedCourt} />
-                  </td>
-                  <td className="py-3 px-3 whitespace-nowrap">
-                    <div className="flex items-center gap-1.5">
-                      <span className="w-2.5 h-2.5 rounded-full" style={{ backgroundColor: m.category.color || '#F59E0B' }} />
-                      <span className="font-semibold text-white">{m.category.shortName}</span>
-                    </div>
-                  </td>
-                  <td className="py-3 px-3 text-slate-300 whitespace-nowrap">{m.roundName}</td>
-                  <td className="py-3 px-4 font-semibold text-slate-100">
-                    <div className="flex items-center gap-2">
-                      <span className="text-white">{m.team1Name}</span>
-                      <span className="text-xs text-amber-500/80 font-display">vs</span>
-                      <span className="text-white">{m.team2Name}</span>
-                    </div>
-                  </td>
-                  <td className="py-3 px-3 text-right whitespace-nowrap">
-                    {m.status === 'LIVE' ? (
-                      <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 font-bold border border-rose-500/30 animate-pulse">● Em Andamento</span>
-                    ) : m.status === 'COMPLETED' ? (
-                      <span className="px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 font-bold border border-emerald-500/30">✓ Encerrado</span>
-                    ) : (
-                      <span className="px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 font-medium border border-slate-700">A Realizar</span>
-                    )}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      </div>
     </div>
   );
 }
@@ -581,6 +603,7 @@ export default function ScheduleManager({
   onNavigateToBracket,
   isReadOnly = false,
   onChangePlannedCourt = null,
+  onResetPlanned = null,
 }) {
   const [subMenu, setSubMenu] = useState(isReadOnly ? 'oficial' : 'config');
   const [oficialTab, setOficialTab] = useState(Object.keys(brackets).length > 0 ? 'oficial' : 'previa');
@@ -805,8 +828,12 @@ export default function ScheduleManager({
   };
 
   // ─── Save Configuration ───
-  const handleSaveScheduleConfig = () => {
+  const handleSaveScheduleConfig = async () => {
     if (isReadOnly || !setEventInfo) return;
+    const movedCount = oficialSchedule.scheduledMatches.filter(m => m.isMoved).length;
+    if (movedCount > 0 && onResetPlanned && window.confirm(
+      `${movedCount} jogo(s) foram movidos à mão e não acompanham a nova configuração.\n\nOK: voltar todos ao automático.\nCancelar: salvar e manter esses jogos onde estão.`,
+    )) await onResetPlanned();
     const flattenedOrder = days.flatMap(d => d.categoryIds);
     setEventInfo(prev => ({
       ...prev,
@@ -1475,7 +1502,7 @@ export default function ScheduleManager({
           </div>
 
           {oficialTab === 'previa' && <ProgramacaoPrevia scheduleResult={previaSchedule} eventInfo={eventInfo} />}
-          {oficialTab === 'oficial' && <ProgramacaoOficial scheduleResult={oficialSchedule} eventInfo={eventInfo} categories={categories} courts={activeCourts} onChangePlannedCourt={onChangePlannedCourt} />}
+          {oficialTab === 'oficial' && <ProgramacaoOficial scheduleResult={oficialSchedule} eventInfo={eventInfo} categories={categories} courts={activeCourts} onChangePlannedCourt={onChangePlannedCourt} onResetPlanned={onResetPlanned} />}
         </div>
       )}
     </div>

@@ -243,7 +243,8 @@ function Panel({ user, tournaments, loadList }) {
 
   const updateCourt = (matchId, court, matchCategoryId) => attempt(() => t.saveCourt(matchCategoryId || activeCategoryId, matchId, court));
 
-  const changePlannedCourt = changes => attempt(() => t.savePlannedCourts(changes));
+  const changePlannedCourt = changes => attempt(() => t.savePlannedCourts({ changes }));
+  const resetPlannedMatches = () => attempt(() => t.savePlannedCourts({ reset: true }));
 
   const resetBracket = categoryId => {
     const id = categoryId || activeCategoryId;
@@ -438,6 +439,7 @@ function Panel({ user, tournaments, loadList }) {
               setEventInfo={setEventInfo}
               isReadOnly={!can(user, 'manageSchedule')}
               onChangePlannedCourt={can(user, 'manageMatches') ? changePlannedCourt : null}
+              onResetPlanned={can(user, 'manageMatches') ? resetPlannedMatches : null}
             />
           )}
           {eventInfo && activeTab === 'standings' && (
