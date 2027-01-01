@@ -412,7 +412,7 @@ function Panel({ user, tournaments, loadList }) {
               categories={categories}
               selectedCategoryId={activeCategoryId}
               setSelectedCategoryId={setSelectedCategoryId}
-              courts={eventInfo.courts}
+              courts={schedule.activeCourts}
               targetMatchId={targetMatchId}
               onOpenScoreModal={match => setScoreMatch({ ...match, categoryId: activeCategoryId })}
               onOpenCourtScoreboard={match => setCourtMatch({ ...match, categoryId: activeCategoryId })}

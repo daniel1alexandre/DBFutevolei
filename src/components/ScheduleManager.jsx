@@ -24,15 +24,22 @@ import {
 } from 'lucide-react';
 import {
   assignAllCategories,
+  buildCourtChange,
   buildMultiDaySchedule,
+  computeOfficialTournamentSchedule,
   findAthleteConflicts,
   formatDatePt,
   getCategoryMatches,
+  getCourts,
+  hasStarted,
+  minutesToTime,
+  validCourtChange,
   timeToMinutes,
 } from '../utils/scheduleEngine';
 import { getMaxTeams } from '../types/tournament';
 import PlannedCourt from './PlannedCourt';
 import ScheduleBoard from './ScheduleBoard';
+import CourtsAvailable, { MAX_COURTS } from './CourtsAvailable';
 
 // ─── Atletas com jogos no mesmo horário ─────────────────────────────────────
 function AthleteConflicts({ confirmed, possible, showDay }) {
@@ -298,7 +305,7 @@ function ProgramacaoPrevia({ scheduleResult, eventInfo }) {
 }
 
 // ─── ProgramacaoOficial Card ───────────────────────────────────────────────
-function ProgramacaoOficial({ scheduleResult, eventInfo, categories, courts, onChangePlannedCourt, onResetPlanned }) {
+function ProgramacaoOficial({ scheduleResult, eventInfo, categories, courts, allCourts, onChangePlannedCourt, onResetPlanned }) {
   const { daysResults, scheduledMatches, categorySummaries, overallStats } = scheduleResult;
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedDayFilter, setSelectedDayFilter] = useState('ALL');
@@ -436,6 +443,7 @@ function ProgramacaoOficial({ scheduleResult, eventInfo, categories, courts, onC
             daysResults={daysResults}
             matches={scheduledMatches}
             courts={courts}
+            allCourts={allCourts}
             dayFilter={selectedDayFilter}
             isHighlighted={m => shown.has(m)}
             onMove={onChangePlannedCourt}
@@ -614,11 +622,19 @@ export default function ScheduleManager({
   const [warmupDuration, setWarmupDuration] = useState(savedConfig.warmupDuration !== undefined ? savedConfig.warmupDuration : 5);
   const [courtSwitchDuration, setCourtSwitchDuration] = useState(savedConfig.courtSwitchDuration !== undefined ? savedConfig.courtSwitchDuration : 3);
 
-  const allCourts = eventInfo?.courts && eventInfo.courts.length > 0
-    ? eventInfo.courts
-    : [{ id: 'court-1', name: 'Quadra 1' }, { id: 'court-2', name: 'Quadra 2' }];
+  const savedCourts = useMemo(() => getCourts(eventInfo), [eventInfo]);
+  const savedCourtIds = savedCourts.activeCourts.map(c => c.id).join();
+  const [selectedCourtIds, setSelectedCourtIds] = useState(() => savedCourtIds.split(','));
+  const [newCourts, setNewCourts] = useState([]); // criadas pelo aumento da quantidade, ainda não salvas
+  const allCourts = useMemo(() => [...savedCourts.allCourts, ...newCourts.filter(n => !savedCourts.allCourts.some(c => c.id === n.id))], [savedCourts, newCourts]);
+  const [fromInput, setFromInput] = useState(null);
 
-  const [selectedCourtIds, setSelectedCourtIds] = useState(savedConfig.selectedCourtIds || allCourts.map(c => c.id));
+  // Salvou aqui ou outra pessoa mudou as quadras: a tela acompanha o que está gravado
+  React.useEffect(() => {
+    setSelectedCourtIds(savedCourtIds.split(','));
+    setNewCourts([]);
+    setFromInput(null);
+  }, [savedCourtIds]);
   const [categoryCourtsConfig, setCategoryCourtsConfig] = useState(savedConfig.categoryCourtsConfig || {});
 
   // ─── Multi-Day State Initialization ───
@@ -790,7 +806,7 @@ export default function ScheduleManager({
   };
 
   // ─── Court Allocation Handlers ───
-  const activeCourts = allCourts.filter(c => selectedCourtIds.includes(c.id));
+  const activeCourts = useMemo(() => allCourts.filter(c => selectedCourtIds.includes(c.id)), [allCourts, selectedCourtIds]);
   const totalSlotMinutes = Number(matchDuration) + Number(warmupDuration) + Number(courtSwitchDuration);
 
   const handleSetCategoryCourts = (catId, mode) =>
@@ -817,32 +833,58 @@ export default function ScheduleManager({
     });
   };
 
+  const selectCourts = ids => {
+    setSelectedCourtIds(ids);
+    setNewCourts(prev => prev.filter(c => ids.includes(c.id)));
+  };
+
   const toggleCourt = courtId => {
-    setSelectedCourtIds(prev => {
-      if (prev.includes(courtId)) {
-        if (prev.length <= 1) { alert('É necessário ter pelo menos 1 quadra ativa.'); return prev; }
-        return prev.filter(id => id !== courtId);
-      }
-      return [...prev, courtId];
-    });
+    const ids = activeCourts.map(c => c.id);
+    if (!ids.includes(courtId)) selectCourts([...ids, courtId]);
+    else if (ids.length > 1) selectCourts(ids.filter(id => id !== courtId));
+  };
+
+  // Diminuir fecha as últimas quadras; aumentar reabre as fechadas e, se faltar, cria novas
+  const setCourtCount = count => {
+    const ids = activeCourts.map(c => c.id);
+    if (count < 1 || count > MAX_COURTS) return;
+    if (count <= ids.length) { selectCourts(ids.slice(0, count)); return; }
+    const closed = allCourts.filter(c => !ids.includes(c.id)).slice(0, count - ids.length);
+    const names = new Set(allCourts.map(c => c.name.trim().toLowerCase()));
+    const created = [];
+    for (let n = 1; ids.length + closed.length + created.length < count; n++) {
+      if (!names.has(`quadra ${n}`)) created.push({ id: `court-${Date.now()}-${n}`, name: `Quadra ${n}`, description: '' });
+    }
+    setNewCourts(prev => [...prev, ...created]);
+    setSelectedCourtIds([...ids, ...closed.map(c => c.id), ...created.map(c => c.id)]);
   };
 
   // ─── Save Configuration ───
   const handleSaveScheduleConfig = async () => {
     if (isReadOnly || !setEventInfo) return;
-    const movedCount = oficialSchedule.scheduledMatches.filter(m => m.isMoved).length;
-    if (movedCount > 0 && onResetPlanned && window.confirm(
+    const movedCount = savedSchedule.scheduledMatches.filter(m => m.isMoved).length;
+    if (courtChange) {
+      if (!window.confirm(
+        `Refazer a programação com ${activeCourts.length} quadra(s) a partir das ${changeFrom} (${changeDay.name})?\n\nJogos encerrados e já chamados não mudam.`
+        + (movedCount > 0 && onResetPlanned ? '\nJogos que você moveu à mão e ainda vão acontecer podem mudar de lugar.' : ''),
+      )) return;
+      // Os lugares que continuam valendo já estão em courtChange
+      if (movedCount > 0 && onResetPlanned && !await onResetPlanned()) return;
+    } else if (movedCount > 0 && onResetPlanned && window.confirm(
       `${movedCount} jogo(s) foram movidos à mão e não acompanham a nova configuração.\n\nOK: voltar todos ao automático.\nCancelar: salvar e manter esses jogos onde estão.`,
     )) await onResetPlanned();
     const flattenedOrder = days.flatMap(d => d.categoryIds);
+    const { resetMoves: _resetMoves, ...newChange } = courtChange || {};
     setEventInfo(prev => ({
       ...prev,
+      ...(newCourts.length > 0 && { courts: allCourts }),
       scheduleConfig: {
         startTime: days[0]?.startTime || '08:00',
         matchDuration: Number(matchDuration),
         warmupDuration: Number(warmupDuration),
         courtSwitchDuration: Number(courtSwitchDuration),
-        selectedCourtIds,
+        selectedCourtIds: activeCourts.map(c => c.id),
+        ...(courtChange ? { courtChange: newChange } : tournamentStarted && prev.scheduleConfig?.courtChange && { courtChange: prev.scheduleConfig.courtChange }),
         categoryOrder: flattenedOrder,
         categoryCourtsConfig,
         days,
@@ -896,16 +938,47 @@ export default function ScheduleManager({
     });
   }, [days, categories, teams, categoryCourtsConfig, matchDuration, warmupDuration, courtSwitchDuration, activeCourts]);
 
+  // ─── Mudança de quadras com o torneio em andamento ───
+  const courtsPending = activeCourts.map(c => c.id).join() !== savedCourtIds;
+  const savedSchedule = useMemo(
+    () => computeOfficialTournamentSchedule({ eventInfo, categories, brackets, teams }).scheduleResult,
+    [eventInfo, categories, brackets, teams],
+  );
+  const tournamentStarted = savedSchedule.scheduledMatches.some(hasStarted);
+  const isOpenMatch = m => m.status !== 'COMPLETED' && !m.assignedCourt;
+  const changeDay = (savedSchedule.daysResults.find(d => d.scheduledMatches.some(isOpenMatch)) || savedSchedule.daysResults.at(-1)).day;
+  const defaultFrom = useMemo(() => {
+    const open = savedSchedule.scheduledMatches.filter(m => m.dayId === changeDay.id && isOpenMatch(m)).map(m => m.slotStartMins);
+    const now = new Date();
+    const today = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+    if (changeDay.date === today) return minutesToTime(Math.min(1435, Math.ceil((now.getHours() * 60 + now.getMinutes()) / 5) * 5));
+    return minutesToTime(open.length ? Math.min(...open) : timeToMinutes(changeDay.startTime));
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [savedSchedule, courtsPending]);
+  const changeFrom = fromInput || defaultFrom;
+  const courtChange = useMemo(() => (courtsPending && tournamentStarted ? {
+    ...buildCourtChange({
+      scheduledMatches: savedSchedule.scheduledMatches,
+      dayIds: savedSchedule.daysResults.map(d => d.day.id),
+      brackets,
+      dayId: changeDay.id,
+      from: timeToMinutes(changeFrom),
+      activeCourts,
+    }),
+    resetMoves: Boolean(onResetPlanned),
+  } : null), [courtsPending, tournamentStarted, savedSchedule, brackets, changeDay, changeFrom, activeCourts, onResetPlanned]);
+
   // ─── Multi-Day Oficial Schedule ───
+  const appliedChange = courtChange || validCourtChange(savedConfig.courtChange, brackets);
   const oficialSchedule = useMemo(() => {
     return buildMultiDaySchedule({
       days: assignAllCategories(days, categories),
       categories,
       categoryCourtsConfig,
-      sharedParams,
-      getMatchesForCategory: (cat, day) => getCategoryMatches(cat, day, brackets, teams),
+      sharedParams: { ...sharedParams, allCourts, courtChange: appliedChange },
+      getMatchesForCategory: (cat, day) => getCategoryMatches(cat, day, brackets, teams, appliedChange),
     });
-  }, [days, categories, teams, brackets, categoryCourtsConfig, matchDuration, warmupDuration, courtSwitchDuration, activeCourts]);
+  }, [appliedChange, allCourts, days, categories, teams, brackets, categoryCourtsConfig, matchDuration, warmupDuration, courtSwitchDuration, activeCourts]);
 
   const conflicts = useMemo(() => findAthleteConflicts(oficialSchedule.scheduledMatches, teams), [oficialSchedule, teams]);
 
@@ -1411,31 +1484,22 @@ export default function ScheduleManager({
                   <span className="font-extrabold text-emerald-400 text-sm">{totalSlotMinutes} min</span>
                 </div>
 
-                <div className="pt-2 border-t border-slate-800">
-                  <label className="block text-slate-300 font-semibold mb-2">Quadras Ativas na Programação:</label>
-                  <div className="space-y-1.5">
-                    {allCourts.map(c => {
-                      const isChecked = selectedCourtIds.includes(c.id);
-                      return (
-                        <label
-                          key={c.id}
-                          className={`flex items-center justify-between p-2 rounded-xl border cursor-pointer transition-all ${
-                            isChecked ? 'bg-amber-500/10 border-amber-500/40 text-amber-200' : 'bg-slate-900 border-slate-800 text-slate-400'
-                          }`}
-                        >
-                          <span className="font-semibold text-xs">{c.name}</span>
-                          <input
-                            type="checkbox"
-                            checked={isChecked}
-                            onChange={() => toggleCourt(c.id)}
-                            disabled={isReadOnly}
-                            className="accent-amber-500 w-4 h-4 rounded cursor-pointer"
-                          />
-                        </label>
-                      );
-                    })}
-                  </div>
-                </div>
+                <CourtsAvailable
+                  courts={allCourts}
+                  selectedIds={activeCourts.map(c => c.id)}
+                  onCount={setCourtCount}
+                  onToggle={toggleCourt}
+                  isReadOnly={isReadOnly}
+                  change={courtsPending && {
+                    hasStarted: tournamentStarted,
+                    dayName: changeDay.name,
+                    from: changeFrom,
+                    endBefore: savedSchedule.overallStats.tournamentEndTime,
+                    endAfter: oficialSchedule.overallStats.tournamentEndTime,
+                  }}
+                  onFrom={setFromInput}
+                  onSave={handleSaveScheduleConfig}
+                />
               </div>
             </div>
           </div>
@@ -1502,7 +1566,12 @@ export default function ScheduleManager({
           </div>
 
           {oficialTab === 'previa' && <ProgramacaoPrevia scheduleResult={previaSchedule} eventInfo={eventInfo} />}
-          {oficialTab === 'oficial' && <ProgramacaoOficial scheduleResult={oficialSchedule} eventInfo={eventInfo} categories={categories} courts={activeCourts} onChangePlannedCourt={onChangePlannedCourt} onResetPlanned={onResetPlanned} />}
+          {oficialTab === 'oficial' && courtsPending && (
+            <p className="no-print p-3 rounded-xl bg-amber-500/10 border border-amber-500/40 text-xs font-bold text-amber-200">
+              Você está vendo como fica com {activeCourts.length} quadra(s). Salve em Configuração da Programação para valer e para poder mover os jogos.
+            </p>
+          )}
+          {oficialTab === 'oficial' && <ProgramacaoOficial scheduleResult={oficialSchedule} eventInfo={eventInfo} categories={categories} courts={activeCourts} allCourts={allCourts} onChangePlannedCourt={courtsPending ? null : onChangePlannedCourt} onResetPlanned={onResetPlanned} />}
         </div>
       )}
     </div>

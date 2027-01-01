@@ -7,17 +7,21 @@ const position = m => ({ categoryId: m.categoryId, matchId: m.id, courtId: m.cou
 const canMove = m => Boolean(m.realMatchId) && m.status !== 'COMPLETED' && !m.assignedCourt;
 
 // Uma linha por horário e uma célula por quadra, mais uma linha livre no fim do dia
-function buildDays(daysResults, courts) {
+function buildDays(daysResults, openCourts, allCourts) {
   return daysResults.map(({ day, scheduledMatches }) => {
+    // Quadra fechada continua aparecendo no dia em que já teve jogo
+    const courts = allCourts.filter(c => openCourts.includes(c) || scheduledMatches.some(m => m.court.id === c.id));
     const starts = [...new Set(scheduledMatches.map(m => m.slotStartMins))].sort((a, b) => a - b);
     const next = scheduledMatches.length ? Math.max(...scheduledMatches.map(m => m.slotEndMins)) : timeToMinutes(day.startTime);
     return {
       day,
+      courts,
       rows: [...starts, next].map((start, i) => ({
         start,
         isNew: i === starts.length,
         cells: courts.map(court => ({
           court,
+          isClosed: !openCourts.includes(court),
           matches: scheduledMatches.filter(m => m.slotStartMins === start && m.court.id === court.id),
         })),
       })),
@@ -52,7 +56,7 @@ function MiniCard({ match: m, isSelected, isDimmed }) {
  * Programação em mini cards, por ordem de horário. Arraste um jogo (ou toque nele e depois no destino):
  * em cima de outro jogo os dois trocam de lugar; num espaço livre, só ele muda.
  */
-export default function ScheduleBoard({ daysResults, matches, courts, dayFilter, isHighlighted, onMove, onReset }) {
+export default function ScheduleBoard({ daysResults, matches, courts, allCourts, dayFilter, isHighlighted, onMove, onReset }) {
   const [selectedKey, setSelectedKey] = useState(null);
   const [message, setMessage] = useState(null);
   const [undo, setUndo] = useState(null);
@@ -61,10 +65,10 @@ export default function ScheduleBoard({ daysResults, matches, courts, dayFilter,
   const [overKey, setOverKey] = useState(null);
   const dragged = useRef(null);
 
-  const days = useMemo(() => buildDays(daysResults, courts), [daysResults, courts]);
+  const days = useMemo(() => buildDays(daysResults, courts, allCourts), [daysResults, courts, allCourts]);
   const selected = matches.find(m => keyOf(m) === selectedKey && canMove(m)) || null;
   const canEdit = Boolean(onMove);
-  const plan = (match, target) => planMove(matches, daysResults.map(d => d.day.id), match, target);
+  const plan = (match, target) => (!courts.some(c => c.id === target.courtId) ? { problem: 'Essa quadra está fechada.' } : planMove(matches, daysResults.map(d => d.day.id), match, target));
 
   // Para onde o jogo escolhido pode ir
   const plans = useMemo(() => {
@@ -164,15 +168,15 @@ export default function ScheduleBoard({ daysResults, matches, courts, dayFilter,
         </div>
       )}
 
-      {days.filter(d => dayFilter === 'ALL' || d.day.id === dayFilter).map(({ day, rows }) => (
+      {days.filter(d => dayFilter === 'ALL' || d.day.id === dayFilter).map(({ day, rows, courts: dayCourts }) => (
         <section key={day.id} className="space-y-2">
           <h4 className="text-sm font-bold text-white">{day.name}{day.date && <span className="text-amber-300"> • {formatDatePt(day.date)}</span>}</h4>
-          <div className="gap-4" style={{ columnWidth: `${Math.max(280, 52 + courts.length * 132)}px` }}>
+          <div className="gap-4" style={{ columnWidth: `${Math.max(280, 52 + dayCourts.length * 132)}px` }}>
             {rows.filter(r => !r.isNew || canEdit).map(row => (
               <div key={`${row.start}${row.isNew}`} className="flex gap-1.5 pb-1.5 break-inside-avoid">
                 <span className={`w-11 flex-shrink-0 pt-1.5 text-xs font-mono font-bold ${row.isNew ? 'text-slate-500' : 'text-amber-400'}`}>{minutesToTime(row.start)}</span>
-                <div className="flex-1 grid gap-1.5" style={{ gridTemplateColumns: `repeat(${courts.length}, minmax(0, 1fr))` }}>
-                  {row.cells.map(({ court, matches: inCell }) => {
+                <div className="flex-1 grid gap-1.5" style={{ gridTemplateColumns: `repeat(${dayCourts.length}, minmax(0, 1fr))` }}>
+                  {row.cells.map(({ court, isClosed, matches: inCell }) => {
                     const target = { dayId: day.id, start: row.start, courtId: court.id };
                     const key = `${day.id}/${row.start}/${court.id}`;
                     const problem = selected && plans.get(key)?.problem;
@@ -202,7 +206,9 @@ export default function ScheduleBoard({ daysResults, matches, courts, dayFilter,
                           >
                             <MiniCard match={m} isSelected={m === selected} isDimmed={selected ? m !== selected && Boolean(problem) : !isHighlighted(m)} />
                           </button>
-                        )) : canEdit ? (
+                        )) : isClosed ? (
+                          <span className="flex items-center justify-center h-full min-h-[3.25rem] text-[10px] text-slate-600">fechada</span>
+                        ) : canEdit ? (
                           <button
                             type="button"
                             onClick={() => clickCell(target, null)}

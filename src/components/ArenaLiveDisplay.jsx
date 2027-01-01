@@ -13,9 +13,8 @@ import {
   Calendar,
   CheckCircle2,
 } from 'lucide-react';
-import { DEFAULT_COURTS } from '../types/tournament';
 import { getMatchSlotSourceLabel } from '../utils/doubleEliminationEngine';
-import { computeOfficialTournamentSchedule, formatDatePt, getRoundPriority } from '../utils/scheduleEngine';
+import { computeOfficialTournamentSchedule, formatDatePt, getCourts, getRoundPriority } from '../utils/scheduleEngine';
 
 export default function ArenaLiveDisplay({ 
   teams = [],
@@ -58,9 +57,10 @@ export default function ArenaLiveDisplay({
 
   const selectedDay = days.find(d => d.id === activeDayId) || days[0] || null;
 
-  const courts = Array.isArray(eventInfo?.courts) && eventInfo.courts.length > 0
-    ? eventInfo.courts
-    : DEFAULT_COURTS;
+  // Quadra fechada só aparece enquanto ainda tiver jogo em andamento
+  const { allCourts, activeCourts } = getCourts(eventInfo);
+  const busyCourts = new Set(Object.values(brackets).flatMap(b => Object.values(b?.matches || {})).filter(m => m.court && m.status !== 'COMPLETED').map(m => m.court));
+  const courts = allCourts.filter(c => activeCourts.includes(c) || busyCourts.has(c.name));
 
   useEffect(() => {
     const timer = setInterval(() => {
@@ -728,12 +728,12 @@ export default function ArenaLiveDisplay({
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-3 max-h-[460px] overflow-y-auto p-2">
             {displayedMatches.map((m) => {
-              const isBeingDragged = draggedMatch?.id === m.id;
-              const isSelected = selectedWaitingMatch?.id === m.id;
+              const isBeingDragged = draggedMatch?.id === m.id && draggedMatch.categoryId === m.categoryId;
+              const isSelected = selectedWaitingMatch?.id === m.id && selectedWaitingMatch.categoryId === m.categoryId;
 
               return (
                 <div
-                  key={m.id}
+                  key={`${m.categoryId}/${m.id}`}
                   draggable={!isReadOnly && m.isReady}
                   onDragStart={(e) => {
                     if (isReadOnly || !m.isReady) return;
@@ -755,7 +755,7 @@ export default function ArenaLiveDisplay({
                       return;
                     }
                     if (m.isReady) {
-                      if (selectedWaitingMatch?.id === m.id) {
+                      if (isSelected) {
                         setSelectedWaitingMatch(null);
                       } else {
                         setSelectedWaitingMatch(m);
@@ -918,7 +918,7 @@ export default function ArenaLiveDisplay({
                           )}
                           <span 
                             onClick={() => {
-                              if (selectedWaitingMatch?.id === m.id) {
+                              if (isSelected) {
                                 setSelectedWaitingMatch(null);
                               } else {
                                 setSelectedWaitingMatch(m);

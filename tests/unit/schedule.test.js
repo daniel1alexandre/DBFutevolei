@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateDoubleEliminationBracket, updateMatchScore } from '../../src/utils/doubleEliminationEngine.js';
-import { computeOfficialTournamentSchedule, findAthleteConflicts, findCourtOccupants, planMove } from '../../src/utils/scheduleEngine.js';
+import { computeOfficialTournamentSchedule, findAthleteConflicts, buildCourtChange, findCourtOccupants, hasStarted, planMove } from '../../src/utils/scheduleEngine.js';
 
 const teams = (cat, n) => Array.from({ length: n }, (_, i) => ({ id: `${cat}-${i}`, categoryId: cat, displayName: `${cat} ${i}` }));
 
@@ -119,6 +119,59 @@ test('mover um jogo: troca, espaço livre, outro dia e regras', () => {
   assert.match(plan('W-R1-M3', place('W-R1-M2')).problem, /já terminou/);
   assert.deepEqual(at('GF-M1'), ['d2', 1200, 'q2']);
   assert.deepEqual(plan('W-R1-M3', place('W-R1-M3')), { changes: [] });
+});
+
+test('mudar a quantidade de quadras durante o torneio refaz só os jogos que faltam', () => {
+  const cats = [{ id: 'a', name: 'A' }, { id: 'b', name: 'B' }];
+  const all = [...teams('a', 16), ...teams('b', 8)];
+  const courts = ['q1', 'q2', 'q3', 'q4'].map(id => ({ id, name: id }));
+  const brackets = Object.fromEntries(cats.map(c => [c.id, generateDoubleEliminationBracket(all.filter(t => t.categoryId === c.id), c)]));
+  const days = [{ id: 'd1', name: 'Dia 1', date: '2027-01-10', startTime: '08:00', categoryIds: ['a', 'b'] }];
+  let config = { days, selectedCourtIds: ['q1', 'q2', 'q3'] };
+  const compute = () => computeOfficialTournamentSchedule({ eventInfo: { courts, scheduleConfig: config }, categories: cats, brackets, teams: all });
+  const place = m => [m.dayId, m.slotStartMins, m.court.id];
+  const change = (ids, from) => {
+    const { scheduledMatches } = compute();
+    config = { ...config, selectedCourtIds: ids, courtChange: buildCourtChange({ scheduledMatches, dayIds: ['d1'], brackets, dayId: 'd1', from, activeCourts: courts.filter(c => ids.includes(c.id)) }) };
+  };
+  const check = (before, after, ids, from) => {
+    assert.equal(after.scheduledMatches.length, before.scheduledMatches.length);
+    for (const m of after.scheduledMatches) {
+      const old = before.matchesById[`${m.categoryId}/${m.id}`];
+      if (hasStarted(m) || (old.slotStartMins < from && ids.includes(old.court.id))) assert.deepEqual(place(m), place(old));
+      else assert.ok(m.slotStartMins >= from && ids.includes(m.court.id), `${m.id} ${place(m)}`);
+      for (const id of m.dependsOn) assert.ok(after.matchesById[`${m.categoryId}/${id}`].slotEndMins <= m.slotStartMins);
+      assert.equal(after.scheduledMatches.filter(x => x !== m && x.court.id === m.court.id && x.slotStartMins < m.slotEndMins && m.slotStartMins < x.slotEndMins).length, 0, `quadra dupla ${m.id}`);
+    }
+  };
+  const end = s => Math.max(...s.scheduledMatches.map(m => m.slotEndMins));
+
+  // 7 encerrados e 1 chamado na quadra que vai fechar
+  for (let i = 1; i <= 7; i++) brackets.a = updateMatchScore(brackets.a, `W-R1-M${i}`, 18, 9);
+  const start = compute();
+  const called = start.scheduledMatches.find(m => !hasStarted(m) && m.court.id === 'q3' && m.team1 && m.team2);
+  brackets[called.categoryId] = { ...brackets[called.categoryId], matches: { ...brackets[called.categoryId].matches, [called.id]: { ...brackets[called.categoryId].matches[called.id], court: 'q3' } } };
+  const s0 = compute();
+  change(['q1'], 600);
+  const s1 = compute();
+  check(s0, s1, ['q1'], 600);
+  assert.ok(end(s1) > end(s0));
+
+  // Resultado lançado depois não mexe nos horários
+  brackets.a = updateMatchScore(brackets.a, 'W-R1-M8', 18, 9);
+  const s2 = compute();
+  assert.deepEqual(s2.scheduledMatches.map(m => [m.id, ...place(m)]), s1.scheduledMatches.map(m => [m.id, ...place(m)]));
+
+  // Segunda mudança, agora abrindo quadras, inclusive uma nova
+  change(['q1', 'q2', 'q3', 'q4'], 700);
+  const s3 = compute();
+  check(s2, s3, ['q1', 'q2', 'q3', 'q4'], 700);
+  assert.ok(end(s3) < end(s2));
+  assert.ok(s3.scheduledMatches.some(m => m.court.id === 'q4'));
+
+  // Sorteio novo não herda os lugares antigos
+  for (const c of cats) brackets[c.id] = { ...brackets[c.id], createdAt: 'outro' };
+  assert.equal(Math.min(...compute().scheduledMatches.filter(m => !hasStarted(m)).map(m => m.slotStartMins)) < 700, true);
 });
 
 const pair = (id, categoryId, a, b) => ({ id, categoryId, displayName: id, player1: a, player2: b });

@@ -66,6 +66,8 @@ export function buildDaySchedule({
   warmupDuration,
   courtSwitchDuration,
   activeCourts,
+  allCourts = activeCourts,
+  courtChange = null,
   categoryCourtsConfig = {},
   startMatchCounter = 1,
 }) {
@@ -88,6 +90,19 @@ export function buildDaySchedule({
   const categoryRoundEndTimes = {};
   const teamBusyUntil = {};
   const matchEndTimes = {};
+
+  // Quadras mudaram durante o torneio: os jogos mantidos ocupam o lugar deles e os demais entram a partir da mudança
+  const resumeAt = courtChange?.dayId === dayInfo.id ? courtChange.from : 0;
+  const keptGames = orderedCategoryEntries
+    .flatMap(e => e.matchesList.map(m => m.kept).filter(Boolean))
+    .sort((a, b) => a.start - b.start);
+  const readyAt = (courtIdx, earliest) => {
+    let t = Math.max(free[courtIdx], earliest);
+    for (const k of keptGames) {
+      if (k.courtId === activeCourts[courtIdx]?.id && t < k.end && k.start < t + slot) t = k.end;
+    }
+    return t;
+  };
 
   sortedCategoryEntries.forEach(({ category: cat, matchesList }) => {
     const desiredCatStartTime = dayInfo.categoryStartTimes?.[cat.id] || dayInfo.startTime || startTime || '08:00';
@@ -122,15 +137,15 @@ export function buildDaySchedule({
       // 3. Só começa depois dos jogos que definem as duas duplas (vencedor ou perdedor)
       const sourcesEnd = Math.max(0, ...(item.dependsOn || []).map(id => matchEndTimes[`${cat.id}/${id}`] || 0));
 
-      const minEligibleStart = Math.max(desiredCatStartMins, prevRoundEnd, teamsEarliestReady, sourcesEnd);
+      const minEligibleStart = Math.max(desiredCatStartMins, prevRoundEnd, teamsEarliestReady, sourcesEnd, resumeAt);
 
       // Find the allowed court that is ready earliest
       let bestCourt = allowed[0];
-      let bestReadyTime = Math.max(free[bestCourt], minEligibleStart);
+      let bestReadyTime = readyAt(bestCourt, minEligibleStart);
 
       for (let i = 1; i < allowed.length; i++) {
         const c = allowed[i];
-        const readyTime = Math.max(free[c], minEligibleStart);
+        const readyTime = readyAt(c, minEligibleStart);
         if (readyTime < bestReadyTime) {
           bestReadyTime = readyTime;
           bestCourt = c;
@@ -139,8 +154,12 @@ export function buildDaySchedule({
         }
       }
 
-      const s = bestReadyTime;
-      const co = activeCourts[bestCourt] || { id: `court-${bestCourt + 1}`, name: `Quadra ${bestCourt + 1}` };
+      const { kept } = item;
+      const s = kept ? kept.start : bestReadyTime;
+      const end = kept ? kept.end : s + slot;
+      const co = kept
+        ? allCourts.find(c => c.id === kept.courtId) || { id: kept.courtId, name: item.assignedCourt || 'Quadra removida' }
+        : activeCourts[bestCourt] || { id: `court-${bestCourt + 1}`, name: `Quadra ${bestCourt + 1}` };
 
       const matchObj = {
         ...item,
@@ -148,28 +167,28 @@ export function buildDaySchedule({
         dayName: dayInfo.name,
         dayDate: dayInfo.date,
         playDate: addDays(dayInfo.date, Math.floor(s / 1440)), // jogo que passa da meia-noite
-        courtIndex: bestCourt,
+        courtIndex: allCourts.findIndex(c => c.id === co.id),
         court: co,
         courtName: co.name || `Quadra ${bestCourt + 1}`,
         slotStartMins: s,
-        slotEndMins: s + slot,
+        slotEndMins: end,
         timeFormatted: minutesToTime(s),
         warmupTime: minutesToTime(s),
         gameStartTime: minutesToTime(s + Number(warmupDuration)),
         gameEndTime: minutesToTime(s + Number(warmupDuration) + Number(matchDuration)),
-        slotEndTime: minutesToTime(s + slot),
+        slotEndTime: minutesToTime(end),
       };
 
       catMatches.push(matchObj);
       all.push(matchObj);
-      free[bestCourt] = s + slot;
-      matchEndTimes[`${cat.id}/${item.id}`] = s + slot;
+      if (!kept) free[bestCourt] = end;
+      matchEndTimes[`${cat.id}/${item.id}`] = end;
 
       // Registra término da rodada e bloqueio das duplas
       const currentRoundKey = `${item.bracket || 'W'}-R${roundNum}`;
-      categoryRoundEndTimes[cat.id][currentRoundKey] = Math.max(categoryRoundEndTimes[cat.id][currentRoundKey] || 0, s + slot);
-      if (t1Id && !String(t1Id).startsWith('BYE')) teamBusyUntil[t1Id] = s + slot;
-      if (t2Id && !String(t2Id).startsWith('BYE')) teamBusyUntil[t2Id] = s + slot;
+      categoryRoundEndTimes[cat.id][currentRoundKey] = Math.max(categoryRoundEndTimes[cat.id][currentRoundKey] || 0, end);
+      if (t1Id && !String(t1Id).startsWith('BYE')) teamBusyUntil[t1Id] = end;
+      if (t2Id && !String(t2Id).startsWith('BYE')) teamBusyUntil[t2Id] = end;
     });
 
     const catActualStart = catMatches.length > 0
@@ -234,6 +253,42 @@ export function findCourtOccupants(matches, match, courtId) {
     && m.slotStartMins < match.slotEndMins && match.slotStartMins < m.slotEndMins);
 }
 
+export const hasStarted = m => Boolean(m.realMatchId) && (m.status === 'COMPLETED' || Boolean(m.assignedCourt));
+
+// Quadras cadastradas e, entre elas, as que estão disponíveis para os jogos
+export function getCourts(eventInfo) {
+  const allCourts = eventInfo?.courts?.length > 0 ? eventInfo.courts : DEFAULT_COURTS;
+  const selected = allCourts.filter(c => eventInfo?.scheduleConfig?.selectedCourtIds?.includes(c.id));
+  return { allCourts, activeCourts: selected.length > 0 ? selected : allCourts };
+}
+
+/**
+ * Quadras abertas ou fechadas com o torneio em andamento. Ficam onde estão os jogos encerrados, os já chamados
+ * e os marcados para antes do horário da mudança (se a quadra deles continua); o resto é recalculado.
+ */
+export function buildCourtChange({ scheduledMatches, dayIds, brackets, dayId, from, activeCourts }) {
+  const when = (day, start) => dayIds.indexOf(day) * 100000 + start;
+  const kept = {};
+  const inOrder = scheduledMatches.filter(m => m.realMatchId).sort((a, b) => when(a.dayId, a.slotStartMins) - when(b.dayId, b.slotStartMins));
+  for (const m of inOrder) {
+    const games = kept[m.categoryId]?.games;
+    const staysBefore = when(m.dayId, m.slotStartMins) < when(dayId, from)
+      && activeCourts.some(c => c.id === m.court.id)
+      && m.dependsOn.every(id => games?.[id]);
+    if (!hasStarted(m) && !staysBefore) continue;
+    // drawnAt: um novo sorteio da categoria não herda os lugares dos jogos antigos
+    kept[m.categoryId] ??= { drawnAt: brackets[m.categoryId]?.createdAt || null, games: {} };
+    kept[m.categoryId].games[m.id] = { dayId: m.dayId, start: m.slotStartMins, end: m.slotEndMins, courtId: m.court.id };
+  }
+  return { dayId, from, kept };
+}
+
+// Deixa de valer quando todas as categorias que já tinham jogado foram sorteadas de novo
+export function validCourtChange(courtChange, brackets) {
+  const isValid = Object.entries(courtChange?.kept || {}).some(([id, k]) => brackets[id] && (brackets[id].createdAt || null) === k.drawnAt);
+  return isValid ? courtChange : null;
+}
+
 // O número se repete entre categorias, então o nome do jogo leva a categoria junto
 export const gameLabel = m => `#${m.matchNumber} (${m.category.shortName || m.category.name})`;
 
@@ -280,13 +335,14 @@ export function planMove(matches, dayIds, match, target) {
 }
 
 // Jogos que a organização mudou de dia, horário ou quadra: valem no lugar do cálculo automático, sem empurrar os outros
-function applyManualMoves(daysResults, activeCourts) {
+function applyManualMoves(daysResults, activeCourts, allCourts) {
   const all = daysResults.flatMap(d => d.scheduledMatches);
   if (!all.some(m => m.plannedCourtId || m.plannedDayId)) return;
   for (const m of all) {
-    const courtIndex = activeCourts.findIndex(c => c.id === m.plannedCourtId);
-    if (courtIndex !== -1) {
-      const court = activeCourts[courtIndex];
+    // Jogo que já começou continua na quadra dele, mesmo que ela tenha sido fechada depois
+    const court = (hasStarted(m) ? allCourts : activeCourts).find(c => c.id === m.plannedCourtId);
+    if (court) {
+      const courtIndex = allCourts.indexOf(court);
       Object.assign(m, { court, courtIndex, courtName: court.name || `Quadra ${courtIndex + 1}`, isMoved: true });
     }
     const day = daysResults.find(d => d.day.id === m.plannedDayId)?.day;
@@ -379,7 +435,7 @@ export function buildMultiDaySchedule({
     });
   });
 
-  applyManualMoves(daysResults, sharedParams.activeCourts);
+  applyManualMoves(daysResults, sharedParams.activeCourts, sharedParams.allCourts || sharedParams.activeCourts);
   for (const d of daysResults) {
     allScheduledMatches.push(...d.scheduledMatches);
     allCategorySummaries.push(...d.categorySummaries);
@@ -416,7 +472,20 @@ function playedSources(match, matches) {
     .flatMap(m => (isWalkover(m) ? playedSources(m, matches) : [m.id]));
 }
 
-export function getCategoryMatches(cat, day, brackets, teams) {
+// Lugar já definido do jogo: mudado à mão ou mantido de antes de uma mudança de quadras
+function placement(m, day, keptCategory, drawnAt, resetMoves) {
+  const moved = !resetMoves && { plannedCourtId: m.plannedCourtId, plannedDayId: m.plannedDayId, plannedStart: m.plannedStart };
+  const kept = keptCategory && keptCategory.drawnAt === (drawnAt || null) ? keptCategory.games[m.id] : null;
+  const isElsewhere = kept && kept.dayId !== day.id;
+  return {
+    kept: isElsewhere ? null : kept || null,
+    plannedCourtId: moved.plannedCourtId || (isElsewhere ? kept.courtId : null),
+    plannedDayId: moved.plannedDayId || (isElsewhere ? kept.dayId : null),
+    plannedStart: moved.plannedStart ?? (isElsewhere ? kept.start : null),
+  };
+}
+
+export function getCategoryMatches(cat, day, brackets, teams, courtChange = null) {
   const bracket = brackets[cat.id];
   const hasRealBracket = bracket && bracket.matches && Object.keys(bracket.matches).length > 0;
   const matchesList = [];
@@ -455,9 +524,7 @@ export function getCategoryMatches(cat, day, brackets, teams) {
           bracket: bType,
           round: m.round,
           assignedCourt: m.court,
-          plannedCourtId: m.plannedCourtId || null,
-          plannedDayId: m.plannedDayId || null,
-          plannedStart: m.plannedStart ?? null,
+          ...placement(m, day, courtChange?.kept?.[cat.id], bracket.createdAt, courtChange?.resetMoves),
           team1: m.team1,
           team2: m.team2,
           matchNumber: m.matchNumber,
@@ -509,11 +576,8 @@ export function computeOfficialTournamentSchedule({
   teams = []
 }) {
   const savedConfig = eventInfo?.scheduleConfig || {};
-  const allCourts = Array.isArray(eventInfo?.courts) && eventInfo.courts.length > 0
-    ? eventInfo.courts
-    : DEFAULT_COURTS;
-  const selectedCourts = allCourts.filter(c => savedConfig.selectedCourtIds?.includes(c.id));
-  const activeCourts = selectedCourts.length > 0 ? selectedCourts : allCourts;
+  const { allCourts, activeCourts } = getCourts(eventInfo);
+  const courtChange = validCourtChange(savedConfig.courtChange, brackets);
 
   const matchDuration = Number(savedConfig.matchDuration) || 25;
   const warmupDuration = Number(savedConfig.warmupDuration ?? 5);
@@ -542,6 +606,8 @@ export function computeOfficialTournamentSchedule({
     warmupDuration,
     courtSwitchDuration,
     activeCourts,
+    allCourts,
+    courtChange,
   };
 
   const scheduleResult = buildMultiDaySchedule({
@@ -549,7 +615,7 @@ export function computeOfficialTournamentSchedule({
     categories,
     categoryCourtsConfig,
     sharedParams,
-    getMatchesForCategory: (cat, day) => getCategoryMatches(cat, day, brackets, teams),
+    getMatchesForCategory: (cat, day) => getCategoryMatches(cat, day, brackets, teams, courtChange),
   });
 
   const matchesById = {};
